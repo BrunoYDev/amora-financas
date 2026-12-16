@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR">
+  <meta name="theme-color" content="#f5f2fa">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/amora-glass-192.png">
+  <link rel="apple-touch-icon" href="/amora-glass-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Amora • Finanças</title
+  ><link rel="stylesheet" href="/style.css" />
+  <header>
+    <strong
+      ><svg width="34" height="36" viewBox="0 0 36 36">
+        <path
+          d="M17 13Q4 11 5 2Q17 2 17 13M18 13Q19 1 31 3Q29 13 18 13"
+          fill="#83946b"
+        />
+        <g fill="#b76351">
+          <circle cx="12" cy="19" r="8" />
+          <circle cx="24" cy="19" r="8" />
+          <circle cx="18" cy="27" r="8" />
+        </g></svg
+      >amora</strong
+    ><button aria-label="Dados e configurações" id="data-tab" onclick="go(5)">Dados</button
+    ><button id="theme" aria-label="Alternar tema" onclick="theme()">◐</button>
+  </header>
+  <aside id="connection" hidden>Sem conexão com o Amora. Confira a internet e o Tailscale. <button onclick="location.reload()">Tentar de novo</button></aside>
+  <main></main>
+  <nav></nav>
+  <dialog></dialog>
+  <dialog id="install" aria-labelledby="install-title">
+    <img src="/amora-glass-192.png" width="76" height="76" alt="">
+    <h2 id="install-title">Instalar o Amora</h2>
+    <p id="explain">Abra seu painel pela tela inicial, sem procurar a aba no navegador.</p>
+    <p id="manual" hidden></p>
+    <button class="primary" id="install-now">Instalar aplicativo</button>
+    <button id="later">Agora não</button>
+  </dialog>
+  <script src="/pwa.js"></script>
+  <script src="/engine.js"></script>
+  <script src="/ui.js"></script>
+</html>

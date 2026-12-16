@@ -1,0 +1,15 @@
+__pycache__/
+*.sqlite*
+*.db
+.env*
+pluggy.json
+access
+private/
+*.csv
+!exemplo.csv
+
+*.zip
+*.tgz
+*.pem
+*.key
+*.log

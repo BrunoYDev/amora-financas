@@ -1,0 +1,1879 @@
+const $ = (x) => document.querySelector(x),
+  main = $("main"),
+  dlg = $("dialog");
+let D,
+  M,
+  m,
+  page = 0,
+  handlers = [],
+  token = sessionStorage.getItem("access") || "",
+  filter = {},
+  preview;
+const E = (x) =>
+  String(x ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+const money = (n) =>
+  n == null
+    ? "A conferir"
+    : (n / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const val = (n) => (n == null ? "" : (n / 100).toFixed(2).replace(".", ","));
+function cents(v) {
+  if (!v.trim()) return null;
+  if (
+    !/^-?\d+([.,]\d{1,2})?$/.test(v) ||
+    Math.abs(Number(v.replace(",", "."))) > 1e11
+  )
+    throw Error("Use valores como 350,00, sem separador de milhar.");
+  const [whole,fraction=""]=v.replace("-","").split(/[.,]/);
+  return (v.startsWith("-")?-1:1)*(Number(whole)*100+Number(fraction.padEnd(2,"0")));
+}
+function pos(v) {
+  let n = cents(v);
+  if (n < 0) throw Error("Informe um valor positivo.");
+  return n;
+}
+function theme(toggle = true) {
+  let dark = localStorage.theme
+    ? localStorage.theme === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  if (toggle) dark = !dark;
+  document.body.classList.toggle("dark", dark);
+  $("#theme").innerHTML=glyph(dark?art.sun:art.moon,20);
+  $("#data-tab").innerHTML=glyph(art.settings,21);
+  if(toggle)play($("#theme svg"),[{transform:"rotate(-65deg) scale(.65)"},{transform:"none"}],290);
+  if (toggle) localStorage.theme = dark ? "dark" : "light";
+}
+
+let device = localStorage.getItem("amora-device");
+let retryTimer, retryDelay = 1500, restoring = false, locked = false;
+function deviceId() {
+  if (!device) {
+    device = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+      b=>b.toString(16).padStart(2,"0")).join("");
+    localStorage.setItem("amora-device",device);
+  }
+  return device;
+}
+function headersForSession() {
+  const headers = {"X-Amora-Device":deviceId()};
+  if (token) headers.Authorization="Bearer "+token;
+  return headers;
+}
+function loginForm(message="") {
+  D=undefined;M=undefined;handlers=[];firstWake=true;
+  clearTimeout(pollRefresh);
+  document.querySelectorAll("dialog[open]:not(#install)").forEach(d=>d.close());
+  $("nav").innerHTML="";
+  $("#connection").hidden=true;
+  $("#auto-status").hidden=true;
+  main.innerHTML=sec("Sua casa financeira",
+    (message?"<p>"+E(message)+"</p>":"")+
+    '<form id="login">'+field("key","Chave de acesso","",
+      'type="password" required autocomplete="off"')+
+    '<button class="primary">Entrar</button></form>');
+  $("#login").onsubmit=e=>{
+    e.preventDefault();
+    token=e.target.elements.key.value.trim();
+    e.target.elements.key.value="";
+    locked=false;
+    restore();
+  };
+}
+function dropLocal() {
+  token="";
+  sessionStorage.removeItem("access");
+  localStorage.removeItem("amora-device");
+  device=null;
+  clearTimeout(retryTimer);
+  clearTimeout(pollRefresh);
+}
+function blockApp() {
+  if(locked)return;
+  const headers=headersForSession();
+  locked=true;
+  dropLocal();
+  loginForm();
+  fetch("/api",{method:"POST",credentials:"same-origin",headers,
+    body:JSON.stringify({op:"logout"}),keepalive:true}).catch(()=>{});
+}
+window.addEventListener("storage",e=>{
+  if(e.key==="amora-device" && e.newValue!==device) location.reload();
+});
+async function restore() {
+  if(restoring || locked)return;
+  restoring=true;
+  clearTimeout(retryTimer);
+  if (!D) main.innerHTML="<p>Conectando ao Amora…</p>";
+  try {await load();retryDelay=1500;}
+  catch(err) {
+    if (!locked && err.message!=="auth") {
+      $("#connection").hidden=false;
+      retryTimer=setTimeout(restore,retryDelay);
+      retryDelay=Math.min(retryDelay*2,30000);
+    }
+  } finally {restoring=false;}
+}
+async function api(op,data={}) {
+  if(locked)throw Error("auth");
+  let r;
+  try {
+    r=await fetch("/api",{method:"POST",credentials:"same-origin",
+      headers:headersForSession(),body:JSON.stringify({op,...data}),
+      signal:AbortSignal.timeout(15000)});
+    if(r.status>=500)throw Error();
+  } catch {
+    $("#connection").hidden=false;
+    throw Error("Sem resposta do servidor. Confira o Tailscale e o PC.");
+  }
+  if(locked)throw Error("auth");
+  if(r.status===401 && (await r.json()).error==="auth") {
+    const invalid=!!token;
+    token="";
+    sessionStorage.removeItem("access");
+    locked=true;
+    loginForm(invalid?"Confira a chave da instalação.":"Sua sessão expirou. Entre novamente.");
+    throw Error("auth");
+  }
+  if(!r.ok)throw Error("Não foi possível concluir. Confira os campos ou tente de novo.");
+  const result=await r.json();
+  $("#connection").hidden=true;
+  return result;
+}
+window.onunhandledrejection = (e) => {if(e.reason.message!=="auth") alert(e.reason.message);};
+const btn = (label, fn, cl = "") =>
+  '<button class="' +
+  cl +
+  '" onclick="handlers[' +
+  (handlers.push(fn) - 1) +
+  ']()">' +
+  label +
+  "</button>";
+const sec = (title, body) =>
+  "<section><h2>" + title + "</h2>" + body + "</section>";
+const row = (a, b) =>
+  '<div class="row"><span>' + a + "</span><b>" + b + "</b></div>";
+const field = (name, label, v = "", extra = "") =>
+  "<label>" +
+  label +
+  '<input name="' +
+  name +
+  '" value="' +
+  E(v) +
+  '" ' +
+  extra +
+  "></label>";
+const num = (k, l, n, extra = "") =>
+  field(k, l, val(n), 'inputmode="decimal" ' + extra);
+const sel = (k, l, list, v) =>
+  "<label>" +
+  l +
+  '<select name="' +
+  k +
+  '">' +
+  list
+    .map((a) => {
+      let [x, t] = Array.isArray(a) ? a : [a, a];
+      return (
+        '<option value="' +
+        E(x) +
+        '" ' +
+        (x === v ? "selected" : "") +
+        ">" +
+        E(t) +
+        "</option>"
+      );
+    })
+    .join("") +
+  "</select></label>";
+const check = (k, l, v) =>
+  '<label><input type="checkbox" name="' +
+  k +
+  '" ' +
+  (v ? "checked" : "") +
+  "> " +
+  l +
+  "</label>";
+const reduceMotion=matchMedia("(prefers-reduced-motion: reduce)");
+const easeOut="cubic-bezier(.19,.78,.24,1)";
+function play(el,frames,duration=260,delay=0) {
+  if (!el?.animate || reduceMotion.matches) return;
+  el.animate(frames,{duration,easing:easeOut,delay,fill:"backwards"});
+}
+function reveal(direction=0,monthChange=false) {
+  if (reduceMotion.matches) return;
+  const dx=direction*(monthChange?9:14);
+  const dy=direction?0:10;
+  const blocks=[...main.children].filter(el=>!el.matches(".month,.demo,.planning")).slice(0,6);
+  blocks.forEach((el,i)=>play(el,[
+    {opacity:.22,transform:"translate3d("+dx+"px,"+dy+"px,0)"},
+    {opacity:1,transform:"translate3d(0,0,0)"}
+  ],monthChange?215:270,i*22));
+  if(monthChange) play($(".month span"),[
+    {opacity:0,transform:"translateX("+dx+"px)"},{opacity:1,transform:"translateX(0)"}
+  ],190);
+  if(page===0) play($(".strip"),[
+    {clipPath:"inset(0 100% 0 0 round 8px)"},{clipPath:"inset(0 0 0 0 round 8px)"}
+  ],440,80);
+}
+function glide(previous,element){
+  if(!element || !previous || reduceMotion.matches)return;
+  const distance=previous.left-element.getBoundingClientRect().left;
+  if(Math.abs(distance)<1)return;
+  const pill=document.createElement("span");
+  pill.className="glide";
+  pill.setAttribute("aria-hidden","true");
+  element.append(pill);
+  const anim=pill.animate([
+    {transform:"translateX("+distance+"px)"},
+    {transform:"translateX("+distance*.35+"px) scaleX(1.12)",offset:.46},
+    {transform:"translateX(0)"}
+  ],{duration:280,easing:easeOut});
+  anim.onfinish=anim.oncancel=()=>pill.remove();
+}
+let feedbackTimer;
+function saved(values) {
+  const id=Object.keys(values)[0],kind=id.split(":")[0],value=values[id];
+  const text=({plan:"Previsão adicionada",occ:"Previsão atualizada",
+    nickname:value?"Apelido salvo":"Apelido removido",
+    goal:"Meta salva",override:value?.pause?"Meta pausada":value?"Meta atualizada":"Meta retomada",
+    cap:"Orçamento atualizado",limit:"Orçamento salvo"})[kind]||"Alterações salvas";
+  const toast=$("#saved-note");
+  clearTimeout(feedbackTimer);
+  toast.getAnimations().forEach(a=>a.cancel());
+  toast.hidden=false;
+  toast.innerHTML=glyph("M5 12l5 5L20 6",19)+text;
+  play(toast,[{opacity:0,transform:"translateY(14px) scale(.94)"},{opacity:1,transform:"translateY(0) scale(1)"}],240);
+  play(toast.querySelector("path"),[{strokeDasharray:"24",strokeDashoffset:"24"},{strokeDasharray:"24",strokeDashoffset:"0"}],320,70);
+  feedbackTimer=setTimeout(()=>{
+    if(reduceMotion.matches || !toast.animate){toast.hidden=true;return;}
+    toast.animate([{opacity:1},{opacity:0,transform:"translateY(7px)"}],{duration:160}).onfinish=()=>toast.hidden=true;
+  },1550);
+  let target;
+  if(kind==="plan"||kind==="occ"){
+    const idx=M.plans.findIndex(x=>x.key===id||x.key.startsWith("occ:"+id.slice(5)+":"));
+    if(page===2 && idx>=0) target=main.querySelectorAll("section:first-of-type .line")[idx];
+  } else if(kind==="goal"||kind==="override")target=page===3&&main.querySelector("section");
+  else if(kind==="cap"||kind==="limit")target=main.querySelector("section:nth-of-type(3)");
+  else if(kind==="nickname"&&value)target=[...main.querySelectorAll(".party-line")].find(el=>el.querySelector(".line span")?.firstChild?.textContent===value);
+  if(target)play(target,[
+    {opacity:.45,transform:"translateY(9px) scale(.985)",backgroundColor:"var(--chip)"},
+    {opacity:1,transform:"translateY(0) scale(1)",backgroundColor:getComputedStyle(target).backgroundColor}
+  ],400);
+}
+
+let deckCleanup = null;
+function clearDeck() {
+  if (deckCleanup) {
+    deckCleanup();
+    deckCleanup = null;
+  }
+  dlg.classList.remove("deck-dialog");
+}
+dlg.addEventListener("close", () => {
+  if (!dlg.open) clearDeck();
+});
+// Close only a deliberate press and release on the backdrop, not a swipe.
+let backdropPress=null, backdropClick=null;
+function onBackdrop(e){
+  const d=e.target;
+  if(!(d instanceof HTMLDialogElement)||!d.open)return false;
+  const r=d.getBoundingClientRect();
+  return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;
+}
+document.addEventListener("pointerdown",e=>{
+  backdropClick=null;
+  backdropPress=e.isPrimary&&e.button===0&&onBackdrop(e)?{dialog:e.target,id:e.pointerId,x:e.clientX,y:e.clientY}:null;
+},true);
+document.addEventListener("pointercancel",()=>{backdropPress=null;backdropClick=null},true);
+document.addEventListener("pointerup",e=>{
+  const press=backdropPress;backdropPress=null;
+  if(!press||press.id!==e.pointerId||press.dialog!==e.target||!onBackdrop(e)||Math.hypot(e.clientX-press.x,e.clientY-press.y)>12)return;
+  backdropClick=press.dialog;
+},true);
+document.addEventListener("click",e=>{
+  const d=backdropClick;backdropClick=null;
+  if(d!==e.target||!onBackdrop(e))return;
+  e.preventDefault();e.stopPropagation();
+  if(d.id==="notice")noticeDismissed=true;
+  d.close();
+},true);
+function modal(title, html, fn, ok = "Salvar") {
+  clearDeck();
+  dlg.innerHTML =
+    row(
+      "<h2>" + title + "</h2>",
+      btn("✕", () => dlg.close()).replace("<button", '<button aria-label="Fechar"'),
+    ) +
+    (fn
+      ? "<form>" + html + '<button class="primary">' + ok + "</button></form>"
+      : html);
+  if (fn)
+    $("dialog form").onsubmit = async (e) => {
+      e.preventDefault();
+      const submit=e.submitter;
+      if(submit)submit.disabled=true;
+      try {await fn(Object.fromEntries(new FormData(e.target)));}
+      finally {if(submit)submit.disabled=false;}
+    };
+  if (!dlg.open) dlg.showModal();
+  else play(dlg,[{opacity:.5,transform:"translateY(8px) scale(.985)"},{opacity:1,transform:"none"}],180);
+  dlg.scrollTop = 0;
+}
+async function load() {
+  D = await api("state");
+  token="";
+  sessionStorage.removeItem("access");
+  if (locked) return;
+  m ??= D.today.slice(0, 7);
+  render();
+  if (firstWake) {
+    reveal();
+    firstWake=false;
+    setTimeout(()=>{refresh();checkNotice();},550);
+  }
+}
+async function set(values) {
+  await api("set", { values });
+  await load();
+  if(!locked)saved(values);
+}
+function go(n) {
+  const direction=Math.sign(n-page);
+  const previous=$("nav .active")?.getBoundingClientRect();
+  const tab=$(".planning .selected")?.getBoundingClientRect();
+  page = n;
+  filter = {};
+  render();
+  scrollTo(0, 0);
+  if(direction){
+    reveal(direction);
+    glide(previous,$("nav .active"));
+    glide(tab,$(".planning .selected"));
+    play($("nav .active svg"),[{transform:"scale(.86)"},{transform:"scale(1.1)"},{transform:"none"}],290);
+  }
+}
+const names = ["Início", "Extrato", "Contas", "Metas", "Simular", "Dados"];
+const icons = [
+  "M3 10L12 3L21 10V21H15V14H9V21H3Z",
+  "M5 3H19V21L15 18L12 21L9 18L5 21ZM9 8H15M9 12H14",
+  "M3 6H21V21H3ZM3 11H21M8 3V8M16 3V8",
+  "M12 3A9 9 0 1 0 21 12M12 8A4 4 0 1 0 16 12M12 12L21 3M17 3V7H21",
+  "M3 7H8M12 7H21M3 17H13M17 17H21M8 4V10H12V4ZM13 14V20H17V14Z",
+];
+function render() {
+  dlg.close();
+  handlers = [];
+  M = model(D, m);
+  document.body.dataset.page=page;
+  $("nav").innerHTML = icons.slice(0,4)
+    .map((d, i) =>
+      btn(
+        '<svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"><path d="' +
+          d +
+          '"/></svg>' +
+          names[i],
+        () => go(i),
+        (page===4?3:page) === i ? "active" : "",
+      ),
+    )
+    .join("");
+  let title = new Date(m + "-01T12:00Z").toLocaleDateString("pt-BR", {
+    month: "long",
+    year: "numeric",
+    timeZone: "America/Sao_Paulo",
+  });
+  main.innerHTML =
+    '<div class="row month">' +
+    btn(glyph("M15 5l-7 7 7 7",17), () => move(-1)).replace("<button",'<button aria-label="Mês anterior"') +
+    '<span>'+title+'</span>' +
+    btn(glyph(art.next,17), () => move(1)).replace("<button",'<button aria-label="Próximo mês"') +
+    "</div>" +
+    (!D.allowDemo && !D.rows.length && !D.s.sync && page===0 ?
+      sec("Conecte seu banco","<p>As movimentações vão aparecer aqui após a primeira atualização.</p>"+btn("Ver conexão",()=>go(5))) : "") +
+    (D.s.demo ? '<small class="demo">Demonstração</small>' : "") +
+
+    (D.s.error ? "<p>" + E(D.s.error) + "</p>" : "") +
+    (D.allowDemo && !D.rows.length && !Object.keys(D.s).length
+      ? sec(
+          "Bem-vindo à Amora",
+          "<p>Use uma instalação separada para testar com dados fictícios.</p>" +
+            btn(
+              "Explorar demonstração",
+              async () => {
+                await api("demo");
+                await load();
+              },
+              "primary",
+            ),
+        )
+      : "") +
+    [home, ledger, bills, goals, simulate, dataPage][page]();
+}
+function move(i) {
+  m = shift(m, i);
+  render();
+  reveal(i,true);
+}
+function renameParty(x) {
+  const linked = M.all.filter(y => y.nickKey === x.nickKey);
+  const examples = [...new Set(linked.map(y => y.displayOrigin).filter(Boolean))];
+  const scope = x.contact
+    ? "Mesmo identificador em pagamentos enviados e recebidos, inclusive com abreviações diferentes."
+    : x.nickKey.startsWith("nickname:name:")
+      ? "Vale para o mesmo nome ou descrição nos lançamentos sem identificador."
+      : "Descrição genérica. Vale só para este lançamento.";
+  async function saveNick(value) {
+    const values = {[x.nickKey]:value || null};
+    if (filter.person === x.person) delete filter.person;
+    await set(values);
+  }
+  modal("Editar apelido",
+    "<b>" + E(x.person) + "</b><p>" + E(examples.slice(0,4).join(" · ")) + "</p>" +
+    field("nick", "Como quer chamar?", x.nickname || x.alias || "", 'required maxlength="70" autocomplete="off"') +
+    (x.nicknameConflict ? "<p>Há apelidos diferentes neste grupo. Salvar vai unificá-los.</p>" : "") +
+    "<p>" + scope + "</p><p>" + linked.length + (linked.length===1?" lançamento no histórico":" lançamentos no histórico") +
+    (x.nickKey.startsWith("nickname:single:") ? "." : " e novas ocorrências.") + "</p>" +
+    (x.nickname ? btn("Remover apelido", () => saveNick(null)).replace("<button",'<button type="button"') : ""),
+    v => {
+      if (!v.nick.trim()) throw Error("Digite um apelido.");
+      return saveNick(v.nick.trim());
+    }, "Salvar apelido");
+  const input = dlg.querySelector("[name=nick]");
+  input.focus();
+  input.select();
+}
+function withPencil(line, x) {
+  const icon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 16L17 3Q18 2 19 3L21 5Q22 6 21 7L8 20L3 21Z M14 6L18 10 M13 21H21"/></svg>';
+  return '<div class="party-line">' + line +
+    btn(icon, () => renameParty(x), "pencil").replace("<button", '<button type="button" aria-label="Editar apelido de '+E(x.person)+'"') + '</div>';
+}
+function rowStatusLabel(status) {
+  return status === "confirmado" ? "Lançado" : "Em processamento";
+}
+function list(rows) {
+  return (
+    rows
+      .map((x) =>
+        withPencil(btn(
+          "<span>" +
+            E(x.person) +
+            "<small>" +
+            E(
+              [
+                x.date.slice(5).split("-").reverse().join("/"),
+                x.reserve ? (x.a<0?"Depósito · ":"Retirada · ")+x.reserve : x.kind,
+                catPT(x.cat),
+                x.part,
+                x.status === "confirmado" ? "" : "Em processamento",
+                x.ownTransfer ? "Entre contas próprias" : "",
+                x.ownTransferReview ? "Revisar transf. própria" : "",
+                x.cancelledInstallment ? "Cancelada (estorno)" : "",
+                x.cancelRefundFor ? "Estorno de parcela" : "",
+                x.partialRefundReview ? "Estorno parcial · revisar" : "",
+                x.supersededBy ? "Substituída por lançada" : "",
+                x.extra ? "Imprevisto" : "",
+                x.review && x.kind !== "Revisar" ? "Revisar" : "",
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            ) +
+            "</small></span><b>" +
+            money(x.a) +
+            "</b>",
+          () => edit(x),
+          "line",
+        ), x),
+      )
+      .join("") || "<p>Sem lançamentos.</p>"
+  );
+}
+function detail(t, rs) {
+  modal(t, list(rs));
+}
+function groups(rows, key = "cat", metric = (x) => x.cost, repeat = false) {
+  let map = new Map();
+  for (let x of rows) {
+    let k = key === "person" ? JSON.stringify([x.nicknameConflict ? x[key] : "", x.nickKey]) : x[key];
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(x);
+  }
+  let a = [...map]
+    .filter(([k, v]) => !repeat || v.length > 1)
+    .map(([k, v]) => [v[0][key], v, sum(v, metric)])
+    .sort((a, b) => b[2] - a[2]);
+  return (
+    a
+      .map(([k, v, n], i) => {
+        const line = btn(
+          '<span style="flex:1">' +
+            E(key==="cat"?catPT(k):k) +
+            " · " +
+            v.length +
+            '<i style="width:' +
+            Math.max(1, (100 * n) / Math.max(1, a[0][2])) +
+            "%;background:" +
+            palette[i % palette.length] +
+            '"></i></span><b>' +
+            money(n) +
+            "</b>",
+          () => detail(E(key==="cat"?catPT(k):k), v),
+          "line",
+        );
+        return key === "person" ? withPencil(line, v[0]) : line;
+      })
+      .join("") || "<p>Sem registros.</p>"
+  );
+}
+function calc() {
+  let c = M.cash;
+  return (
+    row("Saldo livre em conta", money(c.balance)) +
+    row("− Faturas em aberto", money(c.bill)) +
+    row("− Contas previstas", money(M.due)) +
+    row("− Outros pagamentos previstos", money(M.hold)) +
+    row("− Falta guardar", money(M.left)) +
+    row("Sobra estimada", money(M.free)) +
+    "<p>Se o resultado for negativo, esse é o valor que pode faltar. Criar uma meta não move dinheiro.</p>" +
+    btn("Ver pendências", () => detail("Pendências", M.pending)) +
+    " " +
+    btn("Ver contas", () => go(2))
+  );
+}
+function hasTarget(goal) {
+  return !goal.pause && (goal.ideal > 0 || goal.min > 0);
+}
+function goalText(goal) {
+  if (goal.pause) return "Pausada";
+  return [goal.min > 0 && "Mín. " + money(goal.min), goal.ideal > 0 && "Ideal " + money(goal.ideal)].filter(Boolean).join(" · ") || "Sem meta";
+}
+function bankLabel(text){
+  const clean=String(text||"").split(" · ")[0].trim();
+  if (/^(nu pagamentos\b|nubank\b|nu financeira\b)/i.test(clean)) return "Nubank";
+  if (/\bsantander\b/i.test(clean)) return "Santander";
+  return clean.replace(/\s+[-–]\s+(instituição|pessoa|conta|open finance).*/i,"").replace(/\s+(pessoa física|s\.?a\.?)$/i,"").trim();
+}
+const bankCache=new WeakMap();
+function bankCatalog(){
+  if(bankCache.has(M))return bankCache.get(M);
+  const sources=D?.s?.bankSnapshot?.accounts||[];
+  const all=new Map(sources.map(a=>[a.name,a]));
+  for(const x of [...(M?.month||[]),...(M?.installments||[]),...(M?.cancelledInstallments||[])])
+    if(x.account&&!all.has(x.account)) all.set(x.account,{name:x.account,card:x.card||!!x.groupId});
+  const banks=new Set(sources.filter(a=>!a.card).map(a=>bankLabel(a.bank||a.name)));
+  const result=new Map(), seen=new Map();
+  for(const [key,a] of all){
+    const name=String(key).split(" · ")[0].trim();
+    let bank=bankLabel(a.bank||(!a.card?name:""));
+    if(!bank&&a.card&&!a.bank){
+      if(/^gold$/i.test(name)&&banks.has("Nubank"))bank="Nubank";
+      if(/^free visa$/i.test(name)&&banks.has("Santander"))bank="Santander";
+    }
+    const product=/^gold$/i.test(name)?"Gold":/^free visa$/i.test(name)?"Free Visa":name;
+    const title=a.card?(!product||/^(credit|credit card|cartão|cartão de crédito)$/i.test(product)||product===bank?"Cartão":product):a.savings?"Poupança":"Conta";
+    const id=JSON.stringify([bank,title,a.card]);
+    const item={bank,title,card:a.card,id};
+    result.set(key,item);
+    seen.set(id,(seen.get(id)||0)+1);
+  }
+  const counts=new Map();
+  for(const item of result.values())if(seen.get(item.id)>1){
+    counts.set(item.id,(counts.get(item.id)||0)+1);
+    item.title+=" "+counts.get(item.id);
+  }
+  if(M)bankCache.set(M,result);
+  return result;
+}
+function accountPT(k){
+  const a=bankCatalog().get(k);
+  if(!a)return bankLabel(k);
+  return [a.bank,a.title].filter(Boolean).join(" · ");
+}
+function sourceOptions(items){
+  const catalog=bankCatalog(), keys=[...new Set(items.map(x=>x.account).filter(Boolean))];
+  const options=[["","Todos"]];
+  const groups=[...new Set(keys.map(k=>catalog.get(k)?.bank||""))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+  for(const bank of groups){
+    const list=keys.filter(k=>(catalog.get(k)?.bank||"")===bank).sort((a,b)=>Number(!!catalog.get(a)?.card)-Number(!!catalog.get(b)?.card));
+    if(bank&&list.length>1)options.push(["bank:"+bank,bank+" · Tudo"]);
+    for(const k of list)options.push([k,accountPT(k)]);
+  }
+  return options;
+}
+function matchesSource(key,v,catalog){
+  return !v||key===v||(v.startsWith("bank:")&&catalog.get(key)?.bank===v.slice(5));
+}
+function explain(title,body){
+  return btn("?",()=>modal(title,body),"help-pill").replace("<button",'<button type="button" aria-label="'+E(title)+'"');
+}
+function bankPosition(){
+  const snap=D.s.bankSnapshot;
+  if(!snap||!snap.asof.startsWith(m)||!D.today.startsWith(m))return "";
+  const catalog=bankCatalog(), groups=new Map();
+  for(const a of snap.accounts){
+    const item=catalog.get(a.name), bank=item.bank||"Outros cartões";
+    if(!groups.has(bank))groups.set(bank,[]);
+    groups.get(bank).push({...a,title:item.title});
+  }
+  return [...groups].sort(([a],[b])=>a.localeCompare(b,"pt-BR")).map(([bank,items])=>
+    '<article class="bank-group"><h3 class="'+(bank==="Nubank"?"bank-nu":bank==="Santander"?"bank-san":"")+'">'+E(bank)+'</h3>'+
+    items.sort((a,b)=>Number(a.card)-Number(b.card)).map(a=>row(E(a.card?(/^cartão/i.test(a.title)?a.title:"Cartão "+a.title):a.title==="Conta"?"Saldo em conta":a.title),a.balance==null?"Indisponível":privateMoney(a.balance))).join("")+"</article>").join("")+
+    (snap.accounts.some(a=>a.card)?'<details class="bank-info"><summary><span>?</span> O que significa o valor do cartão?</summary><p>É o valor informado pelo banco. Pode incluir parcelas dos próximos meses. Confira a fatura para saber quanto pagar agora.</p></details>':'');
+}
+// As chaves de origem continuam intactas para filtros, metas e conciliação.
+const labelsPT = {
+  "Cashback":"Dinheiro de volta","Cinema, theater and concerts":"Cinema, teatro e shows",
+  "Clothing":"Vestuário","Credit card payment":"Pagamento de fatura","Digital services":"Serviços digitais",
+  "Eating out":"Refeições fora de casa","Education":"Educação","Food delivery":"Entrega de comida",
+  "Gaming":"Jogos","Gas stations":"Postos de combustível","Groceries":"Supermercado",
+  "Hospital clinics and labs":"Hospitais, clínicas e laboratórios","Houseware":"Utensílios domésticos",
+  "Leisure":"Lazer","Online shopping":"Compras pela internet","Pharmacy":"Farmácia","Rent":"Aluguel",
+  "Same person transfer":"Entre contas próprias","School":"Escola","Services":"Serviços",
+  "Shopping":"Compras","Tax on financial operations":"Imposto sobre operações financeiras",
+  "Taxi and ride-hailing":"Táxi e transporte por aplicativo","Telecommunications":"Telecomunicações",
+  "Tickets":"Ingressos","Transfers":"Transferências","Transfer":"Transferência","University":"Universidade",
+  "Wellness and fitness":"Bem-estar e atividade física","Pets":"Animais de estimação","Delivery":"Entrega de comida",
+  "Salary":"Salário","Income":"Renda","Other":"Outros","Others":"Outros","Transportation":"Transporte",
+  "Transport":"Transporte","Entertainment":"Entretenimento","Home":"Casa","Housing":"Moradia",
+  "Restaurants":"Restaurantes","Food":"Alimentação","Food and drinks":"Alimentos e bebidas",
+  "Health":"Saúde","Healthcare":"Saúde","Personal care":"Cuidados pessoais","Insurance":"Seguros",
+  "Travel":"Viagens","Investments":"Investimentos","Refund":"Estorno","Refunds":"Estornos",
+  "Loans":"Empréstimos","Interest":"Juros","Taxes":"Impostos","Fees":"Tarifas","Bank fees":"Tarifas bancárias",
+  "Bank transfer":"Transferência bancária","Bank transfers":"Transferências bancárias","Savings":"Poupança",
+  "Credit card":"Cartão de crédito","Payment":"Pagamento","Payments":"Pagamentos","Utilities":"Serviços essenciais",
+  "Water":"Água","Electricity":"Energia elétrica","Subscriptions":"Assinaturas","Uncategorized":"Sem categoria",
+  "Personal expenses":"Despesas pessoais","Books":"Livros","Public transportation":"Transporte público",
+  "Electronics":"Eletrônicos","Hotels":"Hotéis","Parking":"Estacionamento","Beauty":"Beleza",
+  "Donations":"Doações","Education and culture":"Educação e cultura","Maintenance":"Manutenção",
+  "Gifts":"Presentes","Withdrawal":"Saque","Cash withdrawal":"Saque","Deposit":"Depósito",
+  "Account":"Conta","Checking account":"Conta corrente","Savings account":"Poupança"
+};
+const foldedPT = new Map(Object.entries(labelsPT).map(([k,v])=>[k.toLowerCase(),v]));
+function catPT(k) {
+  return foldedPT.get(String(k).trim().toLowerCase()) || k || "Outros";
+}
+function operationPT(k) {
+  return ({BOLETO:"Boleto",CARTAO:"Cartão",ESTORNO:"Estorno",OPERACOES_CREDITO_CONTRATADAS_CARTAO:"Operação de crédito no cartão",OUTROS:"Outros",PAGAMENTO:"Pagamento",PAGAMENTO_FATURA:"Pagamento de fatura",PIX:"Pix",TARIFA:"Tarifa",FOLHA_PAGAMENTO:"Folha de pagamento",TED:"TED",DOC:"DOC"})[k] || "";
+}
+function categoryOptions(value) {
+  const items=new Set([...M.all.map(x=>x.cat),...M.plans.map(x=>x.cat),...Object.keys(M.caps)]);
+  if(value)items.add(value);
+  if(!items.has("Food delivery"))items.add("Delivery");
+  return [...items].filter(Boolean).sort((a,b)=>catPT(a).localeCompare(catPT(b),"pt-BR")).map(k=>[k,catPT(k)]);
+}
+function glyph(path,size=23) {
+  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+}
+const art={
+  next:"M9 5l7 7-7 7",up:"M6 18L18 6M7 6H18V17",down:"M18 6L6 18M6 7V18H17",
+  store:"M3 10l2-6h14l2 6M3 10q2 5 6 0 3 5 6 0 4 5 6 0M5 13v7h14v-7M10 20v-5h4v5",
+  repeat:"M19 7H7a4 4 0 0 0-4 4M16 3l4 4-4 4M5 17h12a4 4 0 0 0 4-4M8 13l-4 4 4 4",
+  eye:"M2 12Q12 -3 22 12Q12 27 2 12M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+  off:"M3 3l18 18M9 5q8-1 13 7l-3 4M5 8l-3 4q6 9 13 6",
+  wallet:"M20 9V6H5a2 2 0 0 1 0-4h12v4M3 4v14a2 2 0 0 0 2 2h15v-5M21 10h-5a2.5 2.5 0 0 0 0 5h5z",
+  flow:"M3 18l6-7 4 3 8-10M15 4h6v6",card:"M3 5h18v14H3zM3 10h18M7 15h3",
+  moon:"M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12",
+  sun:"M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 0-10 0 5 5 0 1 0 10 0",
+  settings:"M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2M16 6a2 2 0 1 0-4 0 2 2 0 1 0 4 0M10 12a2 2 0 1 0-4 0 2 2 0 1 0 4 0M18 18a2 2 0 1 0-4 0 2 2 0 1 0 4 0"
+};
+const palette=["#8b35ee","#d070d9","#605de0","#48adbb","#efa540","#a387ce"];
+let hiddenAmounts=false;
+function privateMoney(n) {return hiddenAmounts?"••••••":money(n)}
+function shortcut(label,icon,action){
+  return btn('<span>'+glyph(icon)+'</span>'+label,action,"shortcut");
+}
+function route(label,icon,caption,action) {
+  return btn('<span class="mini">'+glyph(icon,20)+'</span><span>'+label+(caption?'<small>'+E(caption)+'</small>':'')+'</span>'+glyph(art.next,16),action,"route");
+}
+function home(){
+  const {done,open,cash,free}=M;
+  const spent=done.filter(x=>x.cost), income=done.filter(x=>x.income);
+  const incoming=done.filter(x=>x.kind==="Pix"&&x.a>0&&!x.ownTransfer);
+  const outgoing=done.filter(x=>x.kind==="Pix"&&x.a<0&&!x.ownTransfer);
+  const merchants=spent.filter(x=>["Compra","Parcela","Estorno"].includes(x.kind));
+  const uncertain=M.month.filter(x=>x.review);
+  const next=open.slice().sort((a,b)=>a.due.localeCompare(b.due))[0];
+  const totals=new Map();
+  for(const x of spent)totals.set(x.cat,(totals.get(x.cat)||0)+x.cost);
+  const top=[...totals].filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
+  const active=m===D.today.slice(0,7);
+  const showBalance=active && cash.balance!=null;
+  const net=sum(done,x=>x.flow);
+  const position=()=>modal("Contas e cartões",bankPosition() || row("Saldo em conta",money(cash.balance)));
+  const flow=()=>detail("Entradas e saídas",done.filter(x=>x.flow));
+  const card=D.s.bankSnapshot?.accounts?.some(x=>x.card) && active;
+  const summary=btn('<span>'+(showBalance?"Saldo em conta":"Diferença entre entradas e saídas")+'</span>'+glyph(art.next,15)+
+    '<b>'+privateMoney(showBalance?cash.balance:net)+'</b>',showBalance?position:flow,"balance");
+  const showByPerson=(title,items,metric,repeat=false)=>modal(title,groups(items,"person",metric,repeat));
+  const chart=top.length?'<div class="strip" aria-hidden="true">'+top.map(([,n],i)=>'<span style="flex:'+n+';background:'+palette[Math.min(i,5)]+'"></span>').join("")+'</div>'+
+    top.slice(0,3).map(([k,n],i)=>btn('<span class="dot" style="background:'+palette[i]+'"></span><span>'+E(catPT(k))+'</span><b>'+privateMoney(n)+'</b>'+glyph(art.next,14),()=>detail(E(catPT(k)),spent.filter(x=>x.cat===k)),"category")).join(""):'<p>Sem gastos confirmados neste mês.</p>';
+  return '<section class="overview"><div class="orb"></div><div class="balancehead">'+summary+
+    btn(glyph(hiddenAmounts?art.off:art.eye,21),()=>{hiddenAmounts=!hiddenAmounts;render()},"eye").replace("<button",'<button aria-label="'+(hiddenAmounts?"Mostrar valores":"Ocultar valores")+'"')+'</div>'+
+    '<div class="totals">'+btn('<span>'+glyph(art.down,15)+'Entradas</span><b>'+privateMoney(sum(income,x=>x.income))+'</b>',()=>detail("Entradas",income)).replace("<button",'<button aria-label="Ver entradas"')+
+    btn('<span>'+glyph(art.up,15)+'Gastos</span><b>'+privateMoney(sum(spent))+'</b>',()=>detail("Gastos confirmados",spent))+'</div></section>'+
+    '<div class="shortcuts">'+shortcut("Pix enviados",art.up,()=>showByPerson("Pix enviados",outgoing))+
+    shortcut("Pix recebidos",art.down,()=>showByPerson("Pix recebidos",incoming,x=>x.a))+
+    shortcut("Compras",art.store,()=>showByPerson("Por estabelecimento",merchants))+
+    shortcut("Repetidos",art.repeat,()=>showByPerson("Gastos repetidos",spent.filter(x=>x.cost>0),x=>x.cost,true))+'</div>'+
+    '<section class="analysis"><div class="caption"><h2>Onde mais gastei</h2>'+btn("Ver tudo",()=>modal("Por categoria",groups(spent)),"link")+'</div>'+chart+'</section>'+
+    '<section class="routes">'+
+    (card?route("Cartões",art.card,"",position):"")+
+    route("Contas previstas",icons[2],next?"Dia "+next.due.slice(-2)+" · "+privateMoney(M.due):"Sem vencimentos",()=>go(2))+
+    (hasTarget(M.goal)&&free!=null?route("Quanto pode sobrar",icons[3],privateMoney(free),()=>modal("Quanto pode sobrar",calc())):"")+
+    (showBalance?route("Diferença entre entradas e saídas",art.flow,privateMoney(net),flow):"")+
+    (M.ownTransferReviews?.length?route("Transferências a revisar",art.repeat,M.ownTransferReviews.length+" no mês",()=>detail("Transferências a revisar",M.ownTransferReviews)):"")+
+    (uncertain.length?route("Sem classificação",icons[1],uncertain.length+" no mês",()=>detail("A conferir",uncertain)):"")+
+    (done.some(x=>x.a>0&&x.review)?route("Entradas para conferir",art.wallet,"",()=>detail("Créditos",done.filter(x=>x.a>0&&x.review))):"")+
+    done.filter(x=>x.extra&&x.cost>0).map(x=>route(E(x.note||x.person),art.up,"Imprevisto · reduziu a sobra em "+privateMoney(x.cost),()=>edit(x))).join("")+'</section>';
+}
+function ledgerGlossary() {
+  modal("Entenda o extrato",
+    '<div class="glossary-list">' +
+    '<div class="glossary-item"><p><b>Gastos lançados</b> são os que o banco já registrou. Valores em processamento ainda podem mudar.</p></div>'+
+    '<div class="glossary-item"><p><b>Diferença nas transferências</b> é o que você recebeu menos o que enviou. Se enviou R$ 100 e recebeu R$ 30, saíram R$ 70 a mais do que entraram.</p></div>'+
+    '<div class="glossary-item"><p><b>Compras e outros gastos</b> aparecem separados das transferências. Um Pix recebido não reduz automaticamente o valor de uma compra.</p></div>'+
+    '<div class="glossary-item"><p><b>Devoluções de compras</b> mostram o dinheiro que voltou por uma compra identificada.</p></div>'+
+    '<div class="glossary-item"><p><b>Entre minhas contas</b> mostra dinheiro que só mudou de lugar. Não conta como gasto nem como renda.</p></div></div>');
+}
+function ledgerSummary(rows) {
+  const isTransfer = (x) =>
+    !x.ownTransfer &&
+    (x.kind === "Pix" || ["PIX", "TED", "DOC"].includes(x.operation));
+  const ownRows = rows.filter((x) => x.ownTransfer);
+  const ownOut = sum(ownRows.filter((x) => x.a < 0), (x) => -x.a);
+  const ownIn = sum(ownRows.filter((x) => x.a > 0), (x) => x.a);
+  const ownMoved = ownOut || ownIn;
+  const hasOwnReview = rows.some((x) => x.ownTransferReview);
+  if (filter.person) {
+    const txSent = sum(
+      rows.filter((x) => isTransfer(x) && x.a < 0),
+      (x) => -x.a,
+    );
+    const txReceived = sum(
+      rows.filter((x) => isTransfer(x) && x.a > 0),
+      (x) => x.a,
+    );
+    const directPurchases = sum(
+      rows.filter((x) => !x.ownTransfer && !isTransfer(x) && x.cost > 0),
+      (x) => x.cost,
+    );
+    const linkedRefunds = sum(
+      rows.filter((x) => (x.kind === "Estorno" && x.cost < 0) || x.cancelRefundFor),
+      (x) => Math.abs(x.a),
+    );
+    const processingCount = rows.filter((x) => x.status !== "confirmado").length;
+    const hasTransfers = txSent > 0 || txReceived > 0;
+    return (
+      '<div class="ledger-summary">' +
+      (hasTransfers
+        ? row("Transferências enviadas", money(txSent)) +
+          row("Transferências recebidas", money(txReceived)) +
+          row("Diferença nas transferências", money(txReceived - txSent))
+        : "") +
+      (directPurchases > 0
+        ? row("Compras e outros gastos", money(directPurchases))
+        : "") +
+      (linkedRefunds > 0
+        ? row("Devoluções de compras", money(linkedRefunds))
+        : "") +
+      (ownMoved > 0
+        ? row("Entre minhas contas", money(ownMoved))
+        : "") +
+      (processingCount > 0
+        ? row(
+            "Em processamento",
+            processingCount +
+              (processingCount === 1 ? " lançamento" : " lançamentos"),
+          )
+        : "") +
+      (hasOwnReview
+        ? '<p class="ledger-note">Confira estas transferências. Ainda não sabemos se o dinheiro passou entre duas contas suas.</p>'
+        : "") +
+      "</div>"
+    );
+  }
+  const confirmedSpent = sum(rows.filter((x) => x.status === "confirmado"));
+  const processingSpent = sum(rows.filter((x) => x.status !== "confirmado"));
+  return (
+    '<div class="ledger-summary">' +
+    row("Gastos lançados", money(confirmedSpent)) +
+    row("Em processamento", money(processingSpent)) +
+    (ownMoved > 0
+      ? row("Entre minhas contas", money(ownMoved))
+      : "") +
+    (hasOwnReview
+      ? '<p class="ledger-note">Confira estas transferências. Ainda não sabemos se o dinheiro passou entre duas contas suas.</p>'
+      : "") +
+    "</div>"
+  );
+}
+function ledger() {
+  let suggestions = M.open.filter((x) =>
+    M.done.some(
+      (y) =>
+        y.cost > 0 &&
+        y.cat === x.cat &&
+        y.cost >= x.lo &&
+        y.cost <= x.hi &&
+        !M.plans.some((z) => z.paid?.id === y.id),
+    ),
+  );
+  const sources=bankCatalog();
+  let a = M.month.filter((x) =>
+    Object.entries(filter).every(([k,v])=>k==="account"?matchesSource(x.account,v,sources):!v||x[k]===v),
+  );
+  return (
+    row(
+      "<h1>Extrato do mês</h1>",
+      btn("Filtrar", () =>
+        modal(
+          "Filtros",
+          ["account", "cat", "person", "status", "kind"]
+            .map((k, i) =>
+              sel(
+                k,
+                [
+                  "Banco, conta ou cartão",
+                  "Categoria",
+                  "Pessoa ou estabelecimento",
+                  "Estado",
+                  "Operação",
+                ][i],
+                k==="account"?sourceOptions(M.month):[
+                  ["", "Todos"],
+                  ...[...new Set(M.month.map((x) => x[k]))].map((v) => [
+                    v,
+                    k === "cat"
+                      ? catPT(v)
+                      : k === "account"
+                        ? accountPT(v)
+                        : k === "status"
+                          ? rowStatusLabel(v)
+                          : v,
+                  ]),
+                ],
+                filter[k],
+              ),
+            )
+            .join(""),
+          (v) => {
+            filter = v;
+            render();
+          },
+          "Aplicar",
+        ),
+      ),
+    ) +
+    (Object.values(filter).some(Boolean)?btn("Limpar filtros", () => go(1)):"") +
+    suggestions
+      .map((x) =>
+        btn(
+          "Possível pagamento de " + E(x.name) + " · conferir",
+          () => planForm(x),
+          "line",
+        ),
+      )
+      .join("") +
+    '<section><div class="sec-head"><h2>' +
+      a.length +
+      " registros</h2>" +
+      btn("?", () => ledgerGlossary(), "help-pill").replace(
+        "<button",
+        '<button type="button" aria-label="Entender os valores do extrato"',
+      ) +
+      "</div>" +
+      ledgerSummary(a) +
+      list(a) +
+      "</section>"
+  );
+}
+function monthLabel(ym) {
+  if (!ym) return "";
+  const text = new Date(ym + "-01T12:00Z").toLocaleDateString("pt-BR", {
+    month: "long",
+    year: "numeric",
+    timeZone: "America/Sao_Paulo",
+  });
+  return text ? text[0].toUpperCase() + text.slice(1) : ym;
+}
+function shortMonth(ym) {
+  return ym ? ym.slice(5, 7) + "/" + ym.slice(0, 4) : "";
+}
+function isoDateBR(d) {
+  return d ? d.split("-").reverse().join("/") : "";
+}
+function installmentBadge(state, cancelled = false) {
+  if (cancelled) {
+    return '<span class="inst-badge is-cancelled">Cancelada</span>';
+  }
+  const meta =
+    {
+      confirmada: ["is-confirmed", "Lançada"],
+      pendente: ["is-pending", "Em processamento"],
+      estimada: ["is-estimated", "Prevista"],
+    }[state] || ["is-pending", "Em processamento"];
+  return '<span class="inst-badge ' + meta[0] + '">' + meta[1] + "</span>";
+}
+function installmentStateWord(state) {
+  return (
+    {
+      confirmada: "lançada",
+      pendente: "em processamento",
+      estimada: "prevista",
+    }[state] || "em processamento"
+  );
+}
+function installmentGlossary() {
+  modal(
+    "Estados das parcelas",
+    '<div class="glossary-list">' +
+      '<div class="glossary-item">' +
+      installmentBadge("confirmada") +
+      "<p><b>Lançadas:</b> o banco já registrou a parcela. Isso não significa que a fatura foi fechada nem paga.</p>" +
+      "</div>" +
+      '<div class="glossary-item">' +
+      installmentBadge("pendente") +
+      "<p><b>Em processamento:</b> o banco ainda está conferindo a compra. A data e o valor podem mudar.</p>" +
+      "</div>" +
+      '<div class="glossary-item">' +
+      installmentBadge("estimada") +
+      "<p><b>Previstas:</b> o Amora calcula quando as próximas parcelas devem chegar. Elas ainda não contam como gastos no extrato.</p>" +
+      "</div>" +
+      "</div>",
+  );
+}
+function installmentDeck(groupId, initialNumber) {
+  const group = M.installmentGroupMap?.get(groupId);
+  if (!group || !group.items.length) return;
+  let index = group.items.findIndex((it) => it.number === initialNumber);
+  if (index < 0) index = 0;
+  const counts = [
+    group.confirmedCount
+      ? group.confirmedCount +
+        (group.confirmedCount === 1 ? " lançada" : " lançadas")
+      : "",
+    group.pendingCount
+      ? group.pendingCount + " em processamento"
+      : "",
+    group.estimatedCount
+      ? group.estimatedCount +
+        (group.estimatedCount === 1 ? " prevista" : " previstas")
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const subInfo = [
+    accountPT(group.account),
+    catPT(group.cat),
+    group.orderToken ? "Ref. #" + group.orderToken : "",
+    group.groupLabel && group.groupLabel !== "#" + group.orderToken
+      ? group.groupLabel
+      : "",
+    group.purchaseDate ? "Compra em " + isoDateBR(group.purchaseDate) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const cancelNote = group.cancelled
+    ? "Compra cancelada com estorno integral" +
+      (group.cancelDate ? " em " + isoDateBR(group.cancelDate) : "") +
+      ". Projeções futuras interrompidas e fora dos totais de Contas."
+    : "";
+  const warnText =
+    group.ambiguousReason === "generic"
+      ? "Descrição genérica no banco; mantida isolada para não misturar compras."
+      : group.cancelReview
+        ? "Há possível estorno integral com mais de uma compra compatível; revise manualmente no extrato."
+        : group.ambiguous
+          ? "Há compras semelhantes no mesmo período; a associação entre parcelas pode ser aproximada."
+          : "";
+  const dotsHtml =
+    group.items.length <= 12
+      ? '<div class="deck-dots" role="tablist" aria-label="Escolher parcela">' +
+        group.items
+          .map(
+            (it, idx) =>
+              '<button type="button" class="deck-dot is-' +
+              (group.cancelled
+                ? "cancelled"
+                : it.status === "confirmado"
+                  ? "confirmed"
+                  : it.estimated
+                    ? "estimated"
+                    : "pending") +
+              (it.month === m ? " is-selected-month" : "") +
+              '" data-idx="' +
+              idx +
+              '" aria-label="Parcela ' +
+              it.number +
+              " de " +
+              it.total +
+              " (" +
+              (group.cancelled ? "cancelada" : installmentStateWord(it.state)) +
+              ')"></button>',
+          )
+          .join("") +
+        "</div>"
+      : '<div class="deck-progress" aria-hidden="true"><span class="deck-progress-fill"></span></div>';
+
+  modal(
+    E(group.person),
+    '<div class="deck-meta">' +
+      '<small class="deck-sub">' +
+      E(subInfo) +
+      "</small>" +
+      '<div class="deck-total"><span>' +
+      (group.totalEstimated ? "Total da compra (previsto)" : "Total da compra") +
+      "</span><b>" +
+      money(group.totalCost) +
+      "</b></div>" +
+      (counts ? '<small class="deck-counts">' + E(counts) + "</small>" : "") +
+      (cancelNote ? '<p class="deck-cancel-note">' + E(cancelNote) + "</p>" : "") +
+      (warnText ? '<p class="deck-warn">' + E(warnText) + "</p>" : "") +
+      "</div>" +
+      '<div class="deck-stage" role="region" aria-roledescription="carrossel" aria-label="Parcelas de ' +
+      E(group.person) +
+      '">' +
+      '<div class="deck-controls">' +
+      '<button type="button" class="deck-nav deck-prev" aria-label="Parcela anterior">' +
+      glyph("M15 5l-7 7 7 7", 18) +
+      "</button>" +
+      '<span class="deck-counter" aria-live="polite" aria-atomic="true"></span>' +
+      '<button type="button" class="deck-nav deck-next" aria-label="Próxima parcela">' +
+      glyph(art.next, 18) +
+      "</button>" +
+      "</div>" +
+      '<div class="deck-viewport">' +
+      '<div class="deck-peek deck-peek-prev" aria-hidden="true"></div>' +
+      '<div class="deck-peek deck-peek-next" aria-hidden="true"></div>' +
+      '<article class="deck-card" tabindex="0"></article>' +
+      "</div>" +
+      dotsHtml +
+      '<p class="deck-scope-note"></p>' +
+      "</div>",
+  );
+  dlg.classList.add("deck-dialog");
+
+  const prevBtn = dlg.querySelector(".deck-prev");
+  const nextBtn = dlg.querySelector(".deck-next");
+  const counterEl = dlg.querySelector(".deck-counter");
+  const viewport = dlg.querySelector(".deck-viewport");
+  const peekPrev = dlg.querySelector(".deck-peek-prev");
+  const peekNext = dlg.querySelector(".deck-peek-next");
+  const card = dlg.querySelector(".deck-card");
+  const scopeNote = dlg.querySelector(".deck-scope-note");
+  const dotBtns = [...dlg.querySelectorAll(".deck-dot")];
+  const progressFill = dlg.querySelector(".deck-progress-fill");
+
+  function renderCard(direction = 0) {
+    const item = group.items[index];
+    counterEl.textContent = item.number + "/" + item.total;
+    prevBtn.disabled = index === 0;
+    nextBtn.disabled = index === group.items.length - 1;
+    peekPrev.hidden = index === 0;
+    peekNext.hidden = index === group.items.length - 1;
+    card.className =
+      "deck-card " +
+      (group.cancelled
+        ? "is-cancelled"
+        : item.status === "confirmado"
+          ? "is-confirmed"
+          : item.estimated
+            ? "is-estimated"
+            : "is-pending") +
+      (item.month === m ? " is-selected-month" : "");
+    const detailsHtml = item.estimated
+      ? row(
+          "Situação",
+          item.beforeImported
+            ? "Prevista (anterior ao extrato importado)"
+            : "Prevista (ainda não recebida do banco)",
+        ) +
+        row("Vencimento", "Confira na fatura") +
+        '<p class="deck-est-note">O banco ainda não confirmou esta parcela.</p>'
+      : row(
+          "Situação",
+          group.cancelled
+            ? "Cancelada e devolvida por inteiro"
+            : item.status === "confirmado"
+              ? "Registrada pelo banco. A fatura pode estar em aberto."
+              : "O banco ainda está conferindo",
+        ) +
+        (item.date ? row("Data", isoDateBR(item.date)) : "") +
+        (item.dueDate ? row("Vencimento da fatura", isoDateBR(item.dueDate)) : "") +
+        row(
+          "Origem",
+          D.s.demo ? "Demonstração · leitura" : "Banco",
+        ) +
+        '<button type="button" class="deck-detail-btn">Ver detalhes do lançamento</button>';
+    card.innerHTML =
+      '<div class="deck-card-head"><span class="deck-part">Parcela ' +
+      E(item.part) +
+      "</span>" +
+      installmentBadge(item.state, group.cancelled) +
+      "</div>" +
+      '<div class="deck-month">' +
+      E(monthLabel(item.month)) +
+      (item.month === m
+        ? '<span class="deck-now">Mês selecionado</span>'
+        : "") +
+      "</div>" +
+      '<div class="deck-amount">' +
+      money(item.cost) +
+      "</div>" +
+      '<div class="deck-details">' +
+      detailsHtml +
+      "</div>";
+    const detailBtn = card.querySelector(".deck-detail-btn");
+    if (detailBtn && item.row) {
+      detailBtn.onclick = () => edit(item.row);
+    }
+    if (dotBtns.length) {
+      dotBtns.forEach((b, i) => {
+        b.classList.toggle("is-active", i === index);
+        b.setAttribute("aria-selected", i === index ? "true" : "false");
+      });
+    } else if (progressFill) {
+      progressFill.style.width =
+        ((index + 1) / group.items.length) * 100 + "%";
+    }
+    scopeNote.textContent = group.cancelled
+      ? "Compra cancelada por estorno integral — não entra nos totais de " +
+        monthLabel(m) +
+        "."
+      : item.month === m
+        ? "Parcela contabilizada nos totais de " + monthLabel(m) + "."
+        : "Consultando " +
+          monthLabel(item.month) +
+          ". Os totais de " +
+          monthLabel(m) +
+          " não mudam.";
+    card.getAnimations?.().forEach((a) => a.cancel());
+    if (direction && !reduceMotion.matches) {
+      play(
+        card,
+        [
+          {
+            opacity: 0.35,
+            transform: "translate3d(" + direction * 34 + "px,0,0) scale(.965)",
+          },
+          { opacity: 1, transform: "translate3d(0,0,0) scale(1)" },
+        ],
+        235,
+      );
+    }
+  }
+
+  function goTo(nextIndex, direction) {
+    const clamped = Math.max(0, Math.min(group.items.length - 1, nextIndex));
+    if (clamped === index) return;
+    const dir = direction ?? Math.sign(clamped - index);
+    index = clamped;
+    renderCard(dir);
+  }
+
+  prevBtn.onclick = () => goTo(index - 1, -1);
+  nextBtn.onclick = () => goTo(index + 1, 1);
+  dotBtns.forEach((b) => {
+    b.onclick = () => goTo(Number(b.dataset.idx));
+  });
+
+  function onKey(e) {
+    if (!dlg.open) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      goTo(index - 1, -1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      goTo(index + 1, 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      goTo(0, -1);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      goTo(group.items.length - 1, 1);
+    }
+  }
+  dlg.addEventListener("keydown", onKey);
+
+  let dragging = false,
+    startX = 0,
+    startY = 0,
+    startT = 0,
+    axis = "",
+    lastDx = 0,
+    activePointer = null;
+
+  function onPointerDown(e) {
+    if (e.button > 0 || e.target.closest("button, a, summary")) return;
+    dragging = true;
+    activePointer = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    startT = Date.now();
+    axis = "";
+    lastDx = 0;
+  }
+  function onPointerMove(e) {
+    if (!dragging || (activePointer != null && e.pointerId !== activePointer)) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (!axis) {
+      if (Math.hypot(dx, dy) < 8) return;
+      axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+      if (axis === "y") {
+        dragging = false;
+        return;
+      }
+      try {
+        viewport.setPointerCapture?.(e.pointerId);
+      } catch {}
+    }
+    lastDx = dx;
+    if (!reduceMotion.matches) {
+      const atEdge =
+        (index === 0 && dx > 0) ||
+        (index === group.items.length - 1 && dx < 0);
+      const visualDx = atEdge
+        ? dx * 0.28
+        : Math.max(-140, Math.min(140, dx));
+      card.style.transform =
+        "translate3d(" +
+        visualDx +
+        "px,0,0) rotate(" +
+        (visualDx * 0.015).toFixed(2) +
+        "deg)";
+    }
+  }
+  function onPointerEnd(e) {
+    if (!dragging || (activePointer != null && e.pointerId !== activePointer)) return;
+    dragging = false;
+    activePointer = null;
+    card.style.transform = "";
+    if (e.type === "pointerup" && axis === "x") {
+      const velocity = Math.abs(lastDx) / Math.max(1, Date.now() - startT);
+      const threshold = velocity > 0.35 ? 24 : 46;
+      if (lastDx <= -threshold && index < group.items.length - 1) {
+        goTo(index + 1, 1);
+      } else if (lastDx >= threshold && index > 0) {
+        goTo(index - 1, -1);
+      } else if (!reduceMotion.matches && Math.abs(lastDx) > 4) {
+        play(
+          card,
+          [
+            { transform: "translate3d(" + lastDx * 0.3 + "px,0,0)" },
+            { transform: "translate3d(0,0,0)" },
+          ],
+          185,
+        );
+      }
+    }
+    axis = "";
+    lastDx = 0;
+  }
+
+  viewport.addEventListener("pointerdown", onPointerDown);
+  viewport.addEventListener("pointermove", onPointerMove);
+  viewport.addEventListener("pointerup", onPointerEnd);
+  viewport.addEventListener("pointercancel", onPointerEnd);
+
+  deckCleanup = () => {
+    dlg.removeEventListener("keydown", onKey);
+    viewport.removeEventListener("pointerdown", onPointerDown);
+    viewport.removeEventListener("pointermove", onPointerMove);
+    viewport.removeEventListener("pointerup", onPointerEnd);
+    viewport.removeEventListener("pointercancel", onPointerEnd);
+  };
+
+  renderCard(0);
+}
+function edit(x) {
+  const raw = D.rows.find((r) => r.id === x.id);
+  if (!raw) return;
+  {
+    const info = (label,value) => value ? row(label, E(value)) : "";
+    const instItem = M.installmentByRow?.get(raw.id);
+    const ownReviewText =
+      x.ownTransferReviewReason === "missing_pair"
+        ? "Não encontramos o mesmo valor na sua outra conta"
+        : x.ownTransferReviewReason === "ambiguous_pair"
+          ? "Há mais de uma transferência parecida no mesmo dia"
+          : x.ownTransferReview
+            ? "Não sabemos se a outra conta também é sua"
+            : "";
+    return modal("Detalhes do lançamento",
+    (D.s.demo ? "<small>Demonstração · Somente leitura</small>" : "<small>Informado pelo banco · Não pode ser editado</small>") +
+      '<div class="big">' + money(raw.a) + '</div>' +
+      info("Data",raw.date.split("-").reverse().join("/")) +
+      info("Conta",accountPT(raw.account)) +
+      info("Estado",rowStatusLabel(raw.status)) +
+      info("Operação",raw.kind) +
+      (operationPT(raw.operation)===raw.kind?"":info("Tipo no banco",operationPT(raw.operation))) +
+      (x.reserve?info("Reserva",x.reserve):"") + info("Categoria",catPT(raw.cat)) + info("Parcela",raw.part) +
+      (raw.purchaseDate ? info("Data da compra", isoDateBR(raw.purchaseDate)) : "") +
+      (x.ownTransfer ? info("Classificação", "Entre minhas contas. Não conta como gasto nem como renda.") : "") +
+      (ownReviewText ? info("Revisão", ownReviewText) : "") +
+      (x.cancelledInstallment ? info("Cancelamento", "Compra parcelada cancelada com estorno integral identificado") : "") +
+      (x.cancelRefundFor ? info("Devolução", "O valor da compra cancelada voltou por inteiro") : "") +
+      (x.partialRefundReview ? info("Estorno parcial", "Só parte do valor voltou. As parcelas continuam no plano.") : "") +
+      (x.supersededBy ? info("Observação", "O banco já confirmou esta movimentação.") : "") +
+      info("Apelido",x.nickname) +
+      info(raw.nameFromDescription || x.fromDescription ? "Nome na descrição" : "Nome no banco",x.displayOrigin) +
+      (raw.description ? "<details><summary>Descrição original</summary>"+E(raw.description)+"</details>" : "") +
+      (instItem ? btn("Ver parcelas da compra (" + E(instItem.part) + ")", () => installmentDeck(instItem.groupId, instItem.number), "inst-open-deck") : ""));
+  }
+}
+function bills() {
+  const allRows=M.installments||[], allCancelled=M.cancelledInstallments||[];
+  const choices=sourceOptions([...allRows,...allCancelled]), sources=bankCatalog();
+  const pick=choices.some(([key])=>key===filter.cardPick)?filter.cardPick:"";
+  const matchCard=x=>matchesSource(x.account,pick,sources);
+  const instRows=allRows.filter(matchCard),cancelledRows=allCancelled.filter(matchCard);
+  const hasInstSection=allRows.length||allCancelled.length;
+  const instSummary={total:sum(instRows)};
+  for(const [key,state] of [["confirmed","confirmado"],["pending","pendente"],["estimated","estimado"]]){
+    const rows=instRows.filter(x=>x.status===state);
+    instSummary[key+"Count"]=rows.length;
+    instSummary[key]=sum(rows);
+  }
+  const pickCard=choices.length>2?btn(E(pick?choices.find(([k])=>k===pick)[1]:"Filtrar parcelas"),()=>
+    modal("Filtrar parcelas",sel("cardPick","Banco ou cartão",choices,pick),v=>{filter.cardPick=v.cardPick;render()},"Aplicar"),"pick-card"):"";
+  const helpBtn = btn("?", () => installmentGlossary(), "help-pill").replace(
+    "<button",
+    '<button type="button" aria-label="Entender os estados das parcelas"',
+  );
+  return (
+    row(
+      "<h1>Contas</h1>",
+      btn("+ Previsão", () => planForm(), "primary"),
+    ) +
+    sec(
+      "Previsões do orçamento",
+      M.plans
+        .map((x) =>
+          btn(
+            "<span>" +
+              E(x.name) +
+              " · dia " +
+              x.due.slice(-2) +
+              "<small>" +
+              E(catPT(x.cat)) +
+              " · " +
+              (x.skip
+                ? "Pulada"
+                : x.paid
+                  ? "Pagamento identificado"
+                  : x.lo === x.hi
+                    ? "Fixa"
+                    : "Desde " + money(x.lo)) +
+              "</small></span><b>" +
+              money(x.paid?.cost ?? x.cost) +
+              "</b>",
+            () => planForm(x),
+            "line",
+          ),
+        )
+        .join("") || "<p>Cadastre a primeira conta.</p>",
+    ) +
+    (hasInstSection
+      ? '<section class="inst-section"><div class="sec-head"><h2>Parcelas do mês</h2>' +
+        helpBtn +
+        "</div>" +
+        pickCard + (pick?btn("Limpar filtro",()=>{delete filter.cardPick;render()}):"") +
+        (instRows.length
+          ? '<div class="inst-summary">' +
+            (instSummary.confirmedCount
+              ? row("Lançadas (" + instSummary.confirmedCount + ")", money(instSummary.confirmed))
+              : "") +
+            (instSummary.pendingCount
+              ? row("Em processamento (" + instSummary.pendingCount + ")", money(instSummary.pending))
+              : "") +
+            (instSummary.estimatedCount
+              ? row("Previstas (" + instSummary.estimatedCount + ")", money(instSummary.estimated))
+              : "") +
+            row("Total de parcelas em " + shortMonth(m), money(instSummary.total)) +
+            "</div>" +
+            instRows
+              .map((x) => {
+                const group = M.installmentGroupMap?.get(x.groupId);
+                const refTag =
+                  x.groupLabel ||
+                  (group?.orderToken && x.ambiguous ? "#" + group.orderToken : "");
+                return btn(
+                  '<span class="inst-info"><span class="inst-title">' +
+                    E(x.person) +
+                    installmentBadge(x.state) +
+                    (x.ambiguous
+                      ? '<span class="inst-tag">Aproximada</span>'
+                      : "") +
+                    "</span><small>" +
+                    E(
+                      [
+                        "Parcela " + x.part,
+                        refTag,
+                        accountPT(x.account),
+                        x.date ? isoDateBR(x.date).slice(0, 5) : shortMonth(x.month),
+                        x.dueDate ? "vence " + isoDateBR(x.dueDate).slice(0, 5) : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · "),
+                    ) +
+                    "</small></span><b>" +
+                    money(x.cost) +
+                    "</b>" +
+                    glyph(art.next, 14),
+                  () => installmentDeck(x.groupId, x.number),
+                  "line inst-line",
+                );
+              })
+              .join("")
+          : "<p>Nenhuma parcela ativa neste mês.</p>") +
+        (cancelledRows.length
+          ? '<details class="inst-cancelled"><summary>' +
+            cancelledRows.length +
+            (cancelledRows.length === 1
+              ? " parcela cancelada com estorno (fora dos totais)"
+              : " parcelas canceladas com estorno (fora dos totais)") +
+            "</summary>" +
+            cancelledRows
+              .map((x) =>
+                btn(
+                  '<span class="inst-info"><span class="inst-title">' +
+                    E(x.person) +
+                    installmentBadge(x.state, true) +
+                    "</span><small>" +
+                    E(["Parcela " + x.part, accountPT(x.account)].filter(Boolean).join(" · ")) +
+                    "</small></span><b>" +
+                    money(x.cost) +
+                    "</b>" +
+                    glyph(art.next, 14),
+                  () => installmentDeck(x.groupId, x.number),
+                  "line inst-line is-cancelled-line",
+                ),
+              )
+              .join("") +
+            "</details>"
+          : "") +
+        "</section>"
+      : "")
+  );
+}
+function planForm(x = {}) {
+  let options = M.done.filter(
+    (y) =>
+      y.cost > 0 &&
+      !M.plans.some((z) => z.key !== x.key && z.paid?.id === y.id),
+  );
+  let match = (y) => y.cat === x.cat && y.cost >= x.lo && y.cost <= x.hi;
+  options.sort((a, b) => match(b) - match(a));
+  modal(
+    x.key ? "Só neste mês" : "Nova conta mensal",
+    "<p>Esta previsão não muda seu extrato.</p>" + field("name", "Conta", x.name, "required") +
+      sel("cat","Categoria",categoryOptions(x.cat),x.cat) +
+      field(
+        "day",
+        "Dia de vencimento",
+        x.day,
+        'type="number" min="1" max="31" required',
+      ) +
+      num("lo", "Valor fixo ou mínimo", x.lo, "required") +
+      num("hi", "Valor máximo, se variar", x.hi) +
+      (x.key
+        ? check("skip", "Pular neste mês", x.skip) +
+          sel(
+            "link",
+            "Qual pagamento corresponde a esta conta?",
+            [
+              ["", "Em aberto"],
+              ...options.map((y) => [
+                y.id,
+                (match(y) ? "Sugestão · " : "") +
+                  y.person +
+                  " " +
+                  money(y.cost),
+              ]),
+            ],
+            x.link,
+          )
+        : ""),
+    (v) => {
+      v.lo = pos(v.lo);
+      v.hi = pos(v.hi) ?? v.lo;
+      if (v.hi < v.lo) throw Error("Confira a faixa.");
+      v.skip = !!v.skip;
+      if (v.skip) v.link = "";
+      return set({
+        [x.key || "plan:" + crypto.randomUUID()]: { ...v, start: m },
+      });
+    },
+  );
+}
+function scope() {
+  return sel("scope","Validade",[["one","Só este mês"],["next","A partir deste mês"]]);
+}
+function goalData(g) {
+  return {name:g.name,tag:g.tag,min:g.min,ideal:g.ideal};
+}
+function goalForm(g) {
+  const id=g?.id ?? (crypto.randomUUID()+":");
+  modal(g?"Editar meta":"Nova meta",
+    field("name","Para que você quer guardar?",g?.name,"required maxlength=45 placeholder='Ex.: Viagem de férias'")+
+    field("tag","Etiqueta (opcional)",g?.tag,"maxlength=24 placeholder='Ex.: Lazer'")+
+    num("min","Mínimo mensal",g?.min)+num("ideal","Ideal mensal",g?.ideal)+scope(),
+    v=>{
+      const name=v.name.trim(),tag=v.tag.trim().replace(/^#+/,""),min=pos(v.min),ideal=pos(v.ideal);
+      if(!name || !(ideal||min))throw Error("Informe o nome e um valor maior que zero.");
+      if(ideal!=null && ideal<min)throw Error("O valor ideal precisa ser igual ou maior que o mínimo.");
+      if(!Number.isSafeInteger(M.goal.ideal+(ideal??min)-(g&&!g.pause?(g.ideal??g.min??0):0)))
+        throw Error("A soma das metas ultrapassa o intervalo aceito.");
+      const data={name,tag,min,ideal},key="override:"+id+m;
+      return set(v.scope==="one"?{[key]:data}:{["goal:"+id+m]:data,[key]:null});
+    });
+}
+function capForm(cat) {
+  modal("Orçamento de gastos",
+    sel("cat","Categoria",categoryOptions(),cat)+
+    num("amount","Quanto quer gastar no máximo por mês?",M.caps[cat],"required")+scope(),
+    v=>set(v.scope==="one"?{["cap:"+v.cat+":"+m]:pos(v.amount)}:
+      {["limit:"+v.cat+":"+m]:pos(v.amount),["cap:"+v.cat+":"+m]:null}));
+}
+function planningTabs(){
+  return '<div class="planning">'+btn("Planejar",()=>go(3),page===3?"selected":"")+
+    btn("Simular",()=>go(4),page===4?"selected":"")+'</div>';
+}
+function meter(value,total,label){
+  return '<progress class="budget-meter" aria-label="'+E(label)+'" max="'+Math.max(1,total)+'" value="'+
+    Math.max(0,Math.min(value,Math.max(1,total)))+'"></progress>';
+}
+function goalCard(g){
+  const key="override:"+g.id+m;
+  const pause=()=>set({[key]:g.pause?(g.override.previous||null):
+    {pause:true,previous:g.override?goalData(g):null}});
+  const archive=()=>modal("Encerrar meta?",'<p>'+E(g.name)+' sai do plano a partir deste mês. Meses anteriores e exceções futuras ficam preservados.</p>',
+    ()=>set({["goal:"+g.id+m]:{archived:true},[key]:null}),"Encerrar meta");
+  return '<article class="plan-piece"><strong>'+E(g.name)+'</strong>'+
+    (g.tag?' <span class="purpose">#'+E(g.tag)+'</span>':"")+
+    '<p>'+E(goalText(g))+(g.override?" · Só este mês":" · Mensal")+'</p>'+
+    (g.override&&g.base&&!g.base.archived?row("Padrão",goalText(g.base)):"")+
+    '<div class="goal-actions">'+btn("Editar meta",()=>goalForm(g))+
+    btn(g.pause?"Retomar meta":"Pausar mês",pause)+
+    (!g.pause&&g.override?btn(g.base&&!g.base.archived?"Retomar padrão":"Remover deste mês",()=>set({[key]:null})):"")+
+    (g.base&&!g.base.archived?btn("Encerrar meta",archive,"link"):"")+'</div></article>';
+}
+function budgetCard([cat,limit]){
+  const {used,held,total,spent,planned}=budgetStatus(M,cat);
+  const rest=limit-total, key="cap:"+cat+":"+m;
+  return '<article class="plan-piece"><strong>'+E(catPT(cat))+'</strong>'+
+    row("Orçamento mensal",money(limit))+meter(total,limit,"Uso do orçamento de "+catPT(cat))+
+    row("Gastos lançados",btn(money(used),()=>detail(E(catPT(cat)),spent)))+
+    row("Pendentes e previstos",money(held))+
+    row(rest<0?"Acima do orçamento":"Ainda cabe",money(Math.abs(rest)))+
+    '<div class="goal-actions">'+btn("Ajustar",()=>capForm(cat))+
+    (planned.length?btn("Ver previsões",()=>modal(E(catPT(cat)),list(planned.filter(x=>x.id))+
+      planned.filter(x=>x.key).map(x=>row(E(x.name),money(x.cost))).join(""))):"")+
+    (D.s[key]!=null?btn("Desfazer ajuste mensal",()=>set({[key]:null})):"")+'</div></article>';
+}
+function reserveSection(html){
+  const help=btn("?",()=>modal("Como contamos as reservas",
+    '<div class="glossary-item"><p><b>Caixinhas.</b> O banco pode informar que você guardou dinheiro sem dizer em qual caixinha.</p></div>'+
+    '<div class="glossary-item"><p><b>Poupança.</b> Contamos o depósito quando vemos o dinheiro sair da conta e entrar na poupança. Ele fica fora do valor disponível para gastar.</p></div>'+
+    '<div class="glossary-item"><p><b>Metas.</b> Se você guardar R$ 100 e retirar R$ 30, R$ 70 contam para todas as metas juntas. Se retirar mais do que guardou no mês, o progresso fica em zero.</p></div>'),"help-pill")
+    .replace("<button",'<button type="button" aria-label="Entender caixinhas e poupança"');
+  return '<section><div class="sec-head"><h2>Caixinhas e poupança</h2>'+help+'</div>'+html+'</section>';
+}
+function goals(){
+  const {goal,reserves:r,cash}=M, saved=cash.saved||0;
+  return planningTabs()+sec("Economia do mês",
+    (hasTarget(goal)?(goal.min?row("Mínimo total",money(goal.min)):"")+row("Objetivo do mês",money(goal.ideal))+
+      (r.movements.length||D.s.demo?meter(saved,goal.ideal,"Progresso das metas")+row("Falta guardar",money(M.left)):
+        '<p>Sem depósitos identificados para medir o progresso.</p>')+
+      (M.free!=null?row("Quanto pode sobrar",money(M.free)):""):
+      '<p>'+(goal.pause?"Metas pausadas neste mês.":"Escolha um objetivo e quanto pretende guardar por mês.")+'</p>')+
+    M.goals.map(goalCard).join("")+btn(M.goals.length?"+ Nova meta":"Definir meta",()=>goalForm(),"primary"))+
+    reserveSection(r.movements.length?
+      row("Guardado",money(r.deposits))+row("Retirado",money(r.withdrawals))+row("Variação no mês",money(r.net))+
+      '<p>Mostramos só o que mudou neste mês.</p>'+
+      btn("Ver movimentações",()=>detail("Reservas do mês",r.movements)):
+      '<p>Nenhuma movimentação de reserva identificada neste mês. O banco pode não informar o destino.</p>')+
+    sec("Orçamento por categoria",'<p>Escolha quanto quer gastar por mês em cada categoria. O aviso não bloqueia compras.</p>'+
+      Object.entries(M.caps).map(budgetCard).join("")+btn("+ Definir orçamento",()=>capForm()))+
+    (hasTarget(goal)&&M.free!=null?sec("Como calculamos",calc()):"");
+}
+function simGoals(){
+  const live=M.goals.filter(g=>!g.pause);
+  return live.length?live:[{id:crypto.randomUUID()+":",name:"Economia",ideal:0}];
+}
+function simulate(){
+  const items=simGoals();
+  return planningTabs()+sec("Simular o mês",
+    '<p>Teste quanto guardar e quanto gastar. Você decide se quer aplicar o plano.</p><form id="sim">'+
+    items.map((g,i)=>num(i?"ideal"+i:"ideal","Guardar · "+E(g.name),g.ideal??g.min,"required")).join("")+
+    '<h3>Gastos por categoria</h3><div id="scenarios"></div>'+
+    sel("pick","Adicionar categoria",[["","Escolha uma categoria"],...categoryOptions()])+
+    '<button class="primary">Ver cenário</button></form>');
+}
+document.addEventListener("change",e=>{
+  if(!e.target.matches("#sim select[name=pick]"))return;
+  const cat=e.target.value;
+  if(!cat)return;
+  e.target.value="";
+  const box=$("#scenarios"),current=[...box.children].find(x=>x.dataset.cat===cat);
+  if(current){current.querySelector("input").focus();return;}
+  const card=document.createElement("article"),{used,held}=budgetStatus(M,cat);
+  card.className="plan-piece";card.dataset.cat=cat;
+  card.innerHTML="<strong>"+E(catPT(cat))+"</strong>"+row("Já lançado",money(used))+row("Comprometido",money(held))+
+    row("Orçamento atual",M.caps[cat]==null?"Sem limite definido":money(M.caps[cat]))+
+    num("limit","Novo máximo mensal (opcional)",null)+num("extra","Quanto a mais você gastaria?",0)+
+    '<button type="button">Remover categoria</button>';
+  card.querySelector("button").onclick=()=>card.remove();
+  box.append(card);card.querySelector("input").focus();
+});
+document.addEventListener("submit",e=>{
+  if(e.target.id!=="sim")return;
+  e.preventDefault();
+  try{
+    const values={},items=simGoals(),v=new FormData(e.target);
+    let target=0,extra=0,body="";
+    items.forEach((g,i)=>{
+      const ideal=pos(v.get(i?"ideal"+i:"ideal"));
+      target+=ideal;
+      if(ideal!==(g.ideal??g.min)){
+        values["override:"+g.id+m]={...goalData(g),ideal,min:g.min==null?null:Math.min(ideal,g.min)};
+        body+=row(E(g.name),money(g.ideal??g.min)+" → "+money(ideal));
+        if(g.min>ideal)body+=row("Novo mínimo",money(ideal));
+      }
+    });
+    for(const card of $("#scenarios").children){
+      const cat=card.dataset.cat,n=pos(card.querySelector("[name=limit]").value),
+        more=pos(card.querySelector("[name=extra]").value)||0,cap=n??M.caps[cat];
+      const {total}=budgetStatus(M,cat),projected=total+more;
+      const remaining=cap==null?0:Math.max(0,cap-projected);
+      const reduction=M.caps[cat]==null?0:Math.max(0,M.caps[cat]-projected)-remaining;
+      extra+=more;
+      if(n!=null && n!==M.caps[cat])values["cap:"+cat+":"+m]=n;
+      body+="<hr><strong>"+E(catPT(cat))+"</strong>"+row("Gasto projetado",money(projected))+
+        (cap==null?row("Orçamento","Sem limite definido"):row("Máximo mensal",money(cap))+
+          row(cap<projected?"Acima do orçamento":"Ainda cabe",money(Math.abs(cap-projected))))+
+        (reduction>0?row("Redução possível no gasto restante",money(reduction)):"");
+    }
+    if(!Number.isSafeInteger(target+extra))throw Error("O total ultrapassa o intervalo aceito.");
+    const next=M.potential==null?null:M.potential-Math.max(0,target-(M.cash.saved||0))-extra;
+    const change=Object.keys(values).length;
+    modal("Prévia do mês",row("Objetivo total",money(target))+row("Gastos adicionais",money(extra))+
+      (next==null?row("Mudança na sobra",money(M.left-Math.max(0,target-(M.cash.saved||0))-extra))+
+        "<p>Faltam dados do saldo ou da fatura para saber quanto pode sobrar.</p>":
+        row("Sobra estimada hoje",money(M.free))+row("Sobra na simulação",money(next)))+body+
+      "<p>Você só salva metas e limites deste mês. Os gastos de teste não vão para o extrato. Mudar um limite não muda seu saldo.</p>"+
+      btn("Voltar",()=>dlg.close()).replace("<button",'<button type="button"'),
+      change?()=>set(values).then(()=>go(3)):null,"Confirmar alteração");
+  }catch(err){alert(err.message);}
+});
+
+
+function exportSummary() {
+  let safe = [
+    "Pets",
+    "Casa",
+    "Mercado",
+    "Transporte",
+    "Delivery",
+    "Lazer",
+    "Saúde",
+    "Educação",
+    "Trabalho",
+    "Outros",
+  ];
+  let data = {};
+  for (let x of M.done.filter((x) => x.cost)) {
+    let k = safe.includes(x.cat)||foldedPT.has(x.cat?.toLowerCase()) ? catPT(x.cat) : "Outros";
+    data[k] = (data[k] || 0) + x.cost;
+  }
+  let a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob(
+      [JSON.stringify({ periodo: m, consumo_centavos: data }, null, 2)],
+      { type: "application/json" },
+    ),
+  );
+  a.download = "amora-" + m + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function dataPage(){
+  const help=(title,body,content)=>'<section><div class="sec-head"><h2>'+title+'</h2>'+explain("Sobre "+title.toLowerCase(),body)+'</div>'+content+'</section>';
+  const sync=String(D.s.sync||"").split(" · ");
+  const when=sync[0].replace(/^Consulta local /,"");
+  const details=sync.slice(1).map(s=>"<p>"+E(s.replace("consentimento até","Acesso autorizado até").replace("Última atualização na origem","Última atualização do banco"))+"</p>").join("");
+  return "<h1>Configurações</h1>"+
+    help("Atualização dos bancos","<p>O Amora busca novidades pela Pluggy a cada 6 horas. O banco pode demorar para enviar uma compra. Atualizar agora busca o que já está disponível.</p>"+details,
+      (D.s.demo?"Indisponível na demonstração.":"<p>"+(when?"Última consulta em "+E(when):"Nenhuma consulta concluída.")+"</p>"+btn("Atualizar agora",()=>refresh("sync"))))+
+    (D.allowDemo?"":help("Notificações","<p>Você recebe um aviso quando o saldo ou o extrato muda. O aviso não mostra nomes nem valores.</p><p>Se os avisos estiverem bloqueados, permita notificações para este site no navegador e confira a permissão do navegador no celular.</p>",
+      '<p id="push-status">'+E(pushStatus)+'</p>'+btn("Verificar permissão",()=>checkNotice(true))+" "+btn("Testar aviso",testNotice)))+
+    help("Resumo do mês","<p>O arquivo mostra os gastos por categoria em centavos, sem nomes. O formato JSON serve para abrir os dados em outros programas.</p>",btn("Baixar resumo",exportSummary))+
+    help("Acesso ao Amora","<p>Ao sair, você precisará da chave para entrar de novo neste aparelho. Seus dados continuam salvos.</p>",installationButton()+" "+btn("Sair neste aparelho",blockApp));
+}
+
+theme(false);
+let firstWake = true, refreshBusy = false, reminderBusy = false, hideTime = 0;
+let noticeAttempt = false, noticeDismissed = false;
+function noticeDeadline(task, ms=12000) {
+  let timer;
+  return Promise.race([task,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("timeout")),ms)})]).finally(()=>clearTimeout(timer));
+}
+let pushStatus = "Verificando permissão…", pollRefresh;
+function showProgress(text, reload=false) {
+  const target = $("#auto-status");
+  target.hidden = !text;
+  target.textContent = text;
+  if (reload) {
+    const button = document.createElement("button");
+    button.textContent = "Ver atualização";
+    button.onclick = () => {showProgress("");load()};
+    target.append(" ",button);
+  }
+}
+async function refresh(op="wake") {
+  if (!D || D.allowDemo || refreshBusy || !navigator.onLine) return;
+  refreshBusy=true;
+  clearTimeout(pollRefresh);
+  try {
+    const result=await api(op);
+    if (!result.configured) {
+      if (op==="sync") showProgress("Conecte seu banco ao Amora primeiro.");
+      return;
+    }
+    if (result.running) {
+      showProgress("Buscando novidades do banco…");
+      pollRefresh=setTimeout(()=>refresh("progress"),1800);
+      return;
+    }
+    const changed = result.checked !== (D.s.checked||0) || result.attempt !== (D.s.attempt||0);
+    if (changed || op==="progress") {
+      if (document.querySelector("dialog[open], #sim")) {
+        showProgress(result.error?"A consulta falhou. Histórico preservado.":"Consulta concluída.",true);
+      } else {
+        await load();
+        showProgress("");
+      }
+    }
+  } catch {
+    showProgress("A consulta não respondeu. Tente de novo em Dados.");
+  } finally {refreshBusy=false;}
+}
+function noticeStatus(text) {
+  pushStatus=text;
+  const label=$("#push-status");
+  if (label) label.textContent=text;
+}
+async function testNotice() {
+  if (window.Notification?.permission!=="granted") return checkNotice(true);
+  try {
+    const endpoint=await registerPhone();
+    const result=await api("testPush",{endpoint});
+    noticeStatus(result.accepted ? "Teste solicitado. Você receberá o mesmo aviso de dados atualizados." : "Aguarde 30 segundos antes de testar de novo.");
+  } catch {noticeStatus("Não foi possível enviar o teste. Confira as permissões.");}
+}
+async function registerPhone() {
+  const reg=await Promise.race([navigator.serviceWorker.ready,
+    new Promise((_,reject)=>setTimeout(()=>reject(Error()),12000))]);
+  let sub=await noticeDeadline(reg.pushManager.getSubscription());
+  const expected=D.pushKey;
+  if (sub?.options?.applicationServerKey) {
+    const old=btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey)))
+      .replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
+    if (old!==expected) {await noticeDeadline(sub.unsubscribe()); sub=null;}
+  }
+  if (!sub) {
+    const bytes=Uint8Array.from(atob(expected.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
+    sub=await noticeDeadline(reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes}));
+  }
+  const result=await noticeDeadline(api("subscribe",{endpoint:sub.endpoint}));
+  noticeStatus(result.status && (result.status<200 || result.status>=300)
+    ? "Permissão ativa. O último envio falhou." : "Ativadas neste aparelho");
+  return sub.endpoint;
+}
+function notificationDialog(message="") {
+  const blocked=Notification.permission==="denied";
+  const dialog=$("#notice");
+  $("#notice-message").textContent=message || (blocked
+    ? "O navegador bloqueou os avisos. Nas configurações do site no navegador, permita as notificações. Confira também a permissão do Amora no Android e volte aqui."
+    : "Receba um aviso quando os lançamentos ou saldos mudarem, mesmo com o app fechado. O aviso não mostra nomes nem valores.");
+  $("#enable-notice").textContent=blocked?"Verificar novamente":"Ativar notificações";
+  if (!dialog.open) dialog.showModal();
+}
+async function checkNotice(force=false) {
+  if (!D || D.allowDemo || reminderBusy || noticeAttempt || (!force && noticeDismissed)) return;
+  if (!D.pushKey || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    noticeStatus("Este navegador não permite avisos aqui.");
+    return;
+  }
+  reminderBusy=true;
+  try {
+    if (Notification.permission==="granted") {
+      await registerPhone();
+      $("#notice").close();
+      return;
+    }
+    noticeStatus(Notification.permission==="denied"?"Bloqueadas pelo navegador":"Avisos ainda não ativados");
+    if (!force && notice.open) return;
+    if (!force && document.querySelector("dialog[open]")) {
+      document.querySelector("dialog[open]").addEventListener("close",()=>checkNotice(),{once:true});
+    } else notificationDialog();
+  } catch {
+    noticeStatus("Não conseguimos ativar os avisos. Tente de novo.");
+    noticeDismissed=true;
+    if (notice.open) notice.close();
+  } finally {reminderBusy=false;}
+}
+const savedNote=document.createElement("aside");
+savedNote.id="saved-note";
+savedNote.hidden=true;
+savedNote.setAttribute("role","status");
+document.body.append(savedNote);
+const progressBox=document.createElement("aside");
+progressBox.id="auto-status";
+progressBox.hidden=true;
+main.before(progressBox);
+const notice=document.createElement("dialog");
+notice.id="notice";
+notice.innerHTML='<img src="/amora-glass-192.png" alt="" width="64" height="64" style="border-radius:20px"><h2>Quer receber avisos?</h2><p id="notice-message"></p><button class="primary" id="enable-notice">Ativar notificações</button><button id="notice-later">Agora não</button>';
+notice.setAttribute("aria-label","Notificações do Amora");
+document.body.append(notice);
+$("#notice-later").onclick=()=>{noticeDismissed=true;notice.close();};
+notice.addEventListener("cancel",()=>{noticeDismissed=true;});
+$("#enable-notice").onclick=async ()=>{
+  if (noticeAttempt) return;
+  noticeAttempt=true;
+  noticeDismissed=true;
+  notice.close();
+  noticeStatus("Aguardando resposta do navegador…");
+  try {
+    const result=Notification.permission==="default"
+      ? await noticeDeadline(Notification.requestPermission(),20000)
+      : Notification.permission;
+    if (result==="granted") await registerPhone();
+    else noticeStatus("Notificações não ativadas. Você pode tentar novamente em Dados.");
+  } catch {
+    noticeStatus("Não foi possível ativar os avisos. Tente de novo ou use outro navegador.");
+  } finally {noticeAttempt=false;}
+};
+document.addEventListener("visibilitychange",()=>{
+  if (document.hidden) hideTime=Date.now();
+  else if (D) {
+    refresh();
+    if (Date.now()-hideTime>60000 && !notice.open) checkNotice();
+  }
+});
+window.addEventListener("online",()=>refresh());
+navigator.serviceWorker?.addEventListener("message",event=>{
+  if (event.data?.type==="amora-update") refresh("progress");
+});
+
+window.addEventListener("online",()=>{ if(!locked && !$("#connection").hidden) restore(); });
+window.addEventListener("pageshow",e=>{
+  if(e.persisted && localStorage.getItem("amora-device")!==device) location.reload();
+});
+if (token || device) restore();
+else loginForm();
