@@ -241,17 +241,24 @@ function saved(values) {
     nickname:value?"Apelido salvo":"Apelido removido",
     goal:"Meta salva",override:value?.pause?"Meta pausada":value?"Meta atualizada":"Meta retomada",
     cap:"Orçamento atualizado",limit:"Orçamento salvo"})[kind]||"Alterações salvas";
+  feedback(text);
+  highlightSaved(kind,id,value);
+}
+function feedback(text,ok=true,duration=1550){
   const toast=$("#saved-note");
   clearTimeout(feedbackTimer);
   toast.getAnimations().forEach(a=>a.cancel());
   toast.hidden=false;
-  toast.innerHTML=glyph("M5 12l5 5L20 6",19)+text;
+  toast.innerHTML=glyph(ok?"M5 12l5 5L20 6":"M12 4v10 M12 19v1",19);
+  toast.append(document.createTextNode(text));
   play(toast,[{opacity:0,transform:"translateY(14px) scale(.94)"},{opacity:1,transform:"translateY(0) scale(1)"}],240);
   play(toast.querySelector("path"),[{strokeDasharray:"24",strokeDashoffset:"24"},{strokeDasharray:"24",strokeDashoffset:"0"}],320,70);
   feedbackTimer=setTimeout(()=>{
     if(reduceMotion.matches || !toast.animate){toast.hidden=true;return;}
     toast.animate([{opacity:1},{opacity:0,transform:"translateY(7px)"}],{duration:160}).onfinish=()=>toast.hidden=true;
-  },1550);
+  },duration);
+}
+function highlightSaved(kind,id,value){
   let target;
   if(kind==="plan"||kind==="occ"){
     const idx=M.plans.findIndex(x=>x.key===id||x.key.startsWith("occ:"+id.slice(5)+":"));
@@ -552,6 +559,7 @@ function goalText(goal) {
 }
 function bankLabel(text){
   const clean=String(text||"").split(" · ")[0].trim();
+  if (/^(meu)?pluggy$/i.test(clean.replace(/[\W_]+/g,""))) return "";
   if (/^(nu pagamentos\b|nubank\b|nu financeira\b)/i.test(clean)) return "Nubank";
   if (/\bsantander\b/i.test(clean)) return "Santander";
   return clean.replace(/\s+[-–]\s+(instituição|pessoa|conta|open finance).*/i,"").replace(/\s+(pessoa física|s\.?a\.?)$/i,"").trim();
@@ -559,7 +567,7 @@ function bankLabel(text){
 const bankCache=new WeakMap();
 function bankCatalog(){
   if(bankCache.has(M))return bankCache.get(M);
-  const sources=D?.s?.bankSnapshot?.accounts||[];
+  const sources=(D?.s?.bankSnapshot?.accounts||[]).map(a=>({...a,bank:bankLabel(a.bank)}));
   const all=new Map(sources.map(a=>[a.name,a]));
   for(const x of [...(M?.month||[]),...(M?.installments||[]),...(M?.cancelledInstallments||[])])
     if(x.account&&!all.has(x.account)) all.set(x.account,{name:x.account,card:x.card||!!x.groupId});
@@ -1734,15 +1742,44 @@ function showProgress(text, reload=false) {
     target.append(" ",button);
   }
 }
+let manualTicket="";
+function bankNotice(text,ok=false){
+  feedback(text,ok,ok?4000:6500);
+}
 async function refresh(op="wake") {
-  if (!D || D.allowDemo || refreshBusy || !navigator.onLine) return;
+  const manual=op==="sync";
+  if (!D || D.allowDemo) return;
+  if (!navigator.onLine) {
+    if (manual||manualTicket) bankNotice("Sem internet. Confira a conexão e tente de novo.");
+    manualTicket="";
+    showProgress("");
+    return;
+  }
+  if (refreshBusy || (manual && manualTicket)) {
+    if (manual) bankNotice("Já estamos consultando o banco. Aguarde um pouco.");
+    return;
+  }
   refreshBusy=true;
   clearTimeout(pollRefresh);
   try {
     const result=await api(op);
     if (!result.configured) {
-      if (op==="sync") showProgress("Conecte seu banco ao Amora primeiro.");
+      if (manual||manualTicket) bankNotice("Conecte seu banco ao Amora primeiro.");
+      manualTicket="";
+      showProgress("");
       return;
+    }
+    if (manual) {
+      manualTicket=result.ticket||"";
+      if (!manualTicket) bankNotice(result.running?"Já estamos consultando o banco. Aguarde um pouco.":"Não conseguimos iniciar a consulta. Tente novamente.");
+    }
+    if (manualTicket && result.manual?.ticket===manualTicket) {
+      const {error,changed}=result.manual;
+      bankNotice(error || (changed?"Dados do banco atualizados.":"Consulta concluída. Nenhuma novidade no banco."),!error);
+      manualTicket="";
+    } else if (manualTicket && !result.running) {
+      bankNotice("A consulta foi interrompida. Tente novamente.");
+      manualTicket="";
     }
     if (result.running) {
       showProgress("Buscando novidades do banco…");
@@ -1759,6 +1796,8 @@ async function refresh(op="wake") {
       }
     }
   } catch {
+    if (manual||manualTicket) bankNotice("O Amora não respondeu. Confira a conexão e tente novamente.");
+    manualTicket="";
     showProgress("A consulta não respondeu. Tente de novo em Dados.");
   } finally {refreshBusy=false;}
 }

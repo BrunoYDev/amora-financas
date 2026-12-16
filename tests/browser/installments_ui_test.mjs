@@ -171,9 +171,27 @@ try {
 
   // Aguardar lembrete de notificações (dispara em 550ms no primeiro wake) e dispensar
   // para validar que o lembrete segue ativo e evitar interceptação de toques pelo top-layer.
-  await cdp.waitFor('!!document.querySelector("#notice[open]")', 3000);
+  await cdp.waitFor('!!document.querySelector("#notice[open]")', 6000);
   await cdp.eval('document.querySelector("#notice-later").click()');
   await cdp.waitFor('!document.querySelector("#notice[open]")');
+
+  await cdp.waitFor("!refreshBusy");
+  const messages = await cdp.eval(`(async()=>{
+    const original=api, messages=[];
+    try {
+      for(const error of ["","Acesso ao banco vencido ou negado."]){
+        api=async()=>({configured:true,ticket:"test",running:false,
+          checked:D.s.checked||0,attempt:D.s.attempt||0,
+          manual:{ticket:"test",changed:true,error}});
+        await refresh("sync");
+        messages.push(document.querySelector("#saved-note:not([hidden])").textContent);
+      }
+    } finally {api=original;}
+    return messages;
+  })()`);
+  assert.match(messages[0],/Dados do banco atualizados/);
+  assert.match(messages[1],/vencido/);
+  console.log("AMORA-008 avisos em 360px OK");
 
   // Fixar mês em dez/2026 e verificar Início (transferência própria neutralizada!)
   await cdp.eval('m = "2026-12"; go(0);');
@@ -429,7 +447,7 @@ try {
   `);
   await cdp.waitFor("M.plans.length === 2 && M.due === 24990");
 
-  // Validar sw.js atualizado para amora-shell-19
+  // Validar sw.js atualizado para amora-shell-20
   await cdp.eval('go(3)');
   for (const name of ["Férias","Emergência"]) {
     await cdp.eval(`(()=>{
@@ -526,7 +544,7 @@ try {
   await cdp.waitFor("!dlg.open");
   console.log("AMORA-007 clique interno e externo OK");
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-19/);
+  assert.match(swText, /amora-shell-20/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();

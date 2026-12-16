@@ -234,7 +234,9 @@ def fetch(home):
                     entry["dueDate"] = due_date
             connector = state.get("connector")
             if isinstance(connector, dict) and isinstance(connector.get("name"), str) and connector["name"].strip():
-                entry["bank"] = connector["name"].strip()
+                bank = connector["name"].strip()
+                if re.sub(r"[\W_]+", "", bank.casefold()) not in ("pluggy", "meupluggy"):
+                    entry["bank"] = bank
             balances[account["id"]] = entry
             for t in transactions(key, accountId=account["id"]):
                 row = normalize(account, t)

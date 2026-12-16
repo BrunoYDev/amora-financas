@@ -1,5 +1,5 @@
 """Local scheduler, isolated worker and minimal push delivery."""
-import json, time, subprocess, sys, re
+import secrets, json, time, subprocess, sys, re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -99,8 +99,10 @@ class Schedule:
     def start(self,manual=False):
         if self.running() or not self.configured():return
         if not manual and not due(self.settings(),time.time()):return
-        self.job=subprocess.Popen([sys.executable,"-B",str(ROOT/"app.py"),str(self.home),"refresh"],
+        ticket=secrets.token_hex(12) if manual else ""
+        self.job=subprocess.Popen([sys.executable,"-B",str(ROOT/"app.py"),str(self.home),"refresh",ticket],
             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        return ticket
     def tick(self):
         if time.monotonic()>=self.again:
             self.again=time.monotonic()+60

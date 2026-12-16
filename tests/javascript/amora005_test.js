@@ -10,3 +10,11 @@ assert.notEqual(labels[5],labels[6]);assert.equal(labels[7],"Platinum");
 for(const [value,n] of [["bank:Nubank",2],["bank:Santander",2],["",8],[accounts[1].name,1]])assert.equal(items.filter(x=>funcs.matchesSource(x.account,value,funcs.bankCatalog())).length,n);
 assert.ok(funcs.sourceOptions(items).some(x=>x[0]==="bank:Santander"));
 assert.equal(original,JSON.stringify(accounts));console.log("AMORA-005 nomes, duplicatas, filtros e dados preservados OK");
+for(const intermediary of ["MeuPluggy","MEU Pluggy","Pluggy","meu-pluggy"]){
+  M={month:items};
+  D.s.bankSnapshot.accounts=accounts.map(a=>({...a,bank:a.bank||intermediary}));
+  const before=JSON.stringify(D.s.bankSnapshot);
+  assert.deepEqual(accounts.map(a=>funcs.accountPT(a.name)),labels);
+  assert.equal(JSON.stringify(D.s.bankSnapshot),before);
+  assert.equal(items.filter(x=>funcs.matchesSource(x.account,"bank:Nubank",funcs.bankCatalog())).length,2);
+}

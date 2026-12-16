@@ -154,10 +154,10 @@ def action(p):
         if op=="subscribe":
             if not push_key: raise ValueError()
             with db:return automation.subscribe(db,p["endpoint"])
-        if op in ("sync","wake"):scheduler.start(manual=op=="sync")
+        ticket=scheduler.start(manual=op=="sync") if op in ("sync","wake") else None
         running=scheduler.running()
         state=settings()
-        return dict(running=running,checked=state.get("checked",0),attempt=state.get("attempt",0),
+        return dict(running=running,ticket=ticket,manual=state.get("manualResult"),checked=state.get("checked",0),attempt=state.get("attempt",0),
                     error=bool(state.get("error")),configured=scheduler.configured())
     with db:
         if op == "state":
@@ -197,10 +197,14 @@ def action(p):
             except PermissionError:
                 put(
                     "error",
-                    "Consentimento vencido ou acesso negado. Confira o Meu Pluggy.",
+                    "Acesso ao banco vencido ou negado. Confira a autorização no Meu Pluggy.",
                 )
-            except Exception as e:
-                put("error", "Verifique a conexão, a configuração e o consentimento.")
+            except TimeoutError:
+                put("error", "O banco demorou para responder. Tente de novo em alguns minutos.")
+            except ConnectionError:
+                put("error", "A conexão com o banco falhou. Tente novamente em alguns minutos.")
+            except Exception:
+                put("error", "Não foi possível confirmar os dados do banco. Tente novamente mais tarde.")
             else:
                 changes=automation.delta(db,rows,snapshot,settings().get("bankSnapshot"))
                 put("delta",changes)
@@ -339,7 +343,11 @@ if __name__ == "__main__":
             except Exception:
                 with db:put("error","Falha ao atualizar. O histórico anterior foi preservado.")
             state=settings()
-            if not state.get("error") and any(state.get("delta",{}).values()):
+            changed=any(state.get("delta",{}).values())
+            if len(sys.argv)>3 and sys.argv[3]:
+                with db:
+                    put("manualResult",dict(ticket=sys.argv[3],error=state.get("error",""),changed=changed))
+            if not state.get("error") and changed:
                 automation.deliver(db,home)
     elif sys.argv[2] == "backup":
         with sqlite3.connect(
