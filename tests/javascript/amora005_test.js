@@ -1,4 +1,4 @@
-const assert=require("node:assert/strict"), source=require("fs").readFileSync("ui.js","utf8");
+const assert=require("node:assert/strict"), source=require("fs").readFileSync(require("node:path").join(__dirname,"../../src/frontend/ui.js"),"utf8");
 const D={s:{bankSnapshot:{accounts:[]}}};let M={month:[],installments:[],cancelledInstallments:[]};
 const funcs=eval(source.slice(source.indexOf("function bankLabel"),source.indexOf("function explain("))+";({accountPT,sourceOptions,matchesSource,bankCatalog})");
 const accounts=D.s.bankSnapshot.accounts;

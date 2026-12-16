@@ -3,6 +3,8 @@ import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+const backend = fileURLToPath(new URL("../../src/backend/", import.meta.url));
 
 const CHROME =
   process.env.CHROME ||
@@ -55,12 +57,12 @@ with app.db:
 app.db.close()
 `,
   dataDir,
-]);
+], {cwd: backend});
 
 const accessKey = fs.readFileSync(path.join(dataDir, "access"), "utf8").trim();
 
 const server = spawn("python3", ["-B", "app.py", dataDir, String(APP_PORT)], {
-  stdio: "ignore",
+  cwd: backend, stdio: "ignore",
 });
 
 const chromeProfile = path.join(tmpDir, "chrome-profile");

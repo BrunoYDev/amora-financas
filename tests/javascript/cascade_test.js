@@ -1,4 +1,4 @@
-const {model}=require('./engine'), assert=require('node:assert/strict');
+const {model}=require('../../src/frontend/engine'), assert=require('node:assert/strict');
 const row=(id,description,extra={})=>({id,description,kind:"Compra",cat:"Groceries",name:"",a:-100,date:"2026-12-10",status:"confirmado",...extra});
 const rows=[row("1","Dia LS Supermercado"),row("2"," DIA   ls supermercado "),row("3","Outra Loja"),row("4","Dia LS Supermercado",{contact:"outro"}),row("5","Dia LS Supermercado",{name:"Varejo"}),row("6","Pagamento"),row("7","Pagamento")];
 const s={};

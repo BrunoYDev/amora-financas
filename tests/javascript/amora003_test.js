@@ -1,5 +1,5 @@
 const assert=require("node:assert/strict");
-const {model,budgetStatus}=require("./engine");
+const {model,budgetStatus}=require("../../src/frontend/engine");
 const m="2026-12",today=m+"-10";
 const s={"goal:2026-11":{min:5000,ideal:10000},
   "goal:trip:2026-12":{name:"Viagem",tag:"Lazer",min:20000},

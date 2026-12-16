@@ -1,4 +1,4 @@
-const { model, sum } = require("./engine");
+const { model, sum } = require("../../src/frontend/engine");
 const assert = require("node:assert/strict");
 
 function bankRow(id, overrides = {}) {

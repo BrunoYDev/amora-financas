@@ -1,4 +1,4 @@
-const { model, sum } = require("./engine"),
+const { model, sum } = require("../../src/frontend/engine"),
   assert = require("node:assert/strict");
 const m = "2026-12",
   s = {

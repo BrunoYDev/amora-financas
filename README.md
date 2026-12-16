@@ -9,12 +9,12 @@ Linux com Python 3.10+, SQLite (biblioteca padrão), tzdata e systemd de usuári
 ```sh
 git clone https://github.com/BrunoYDev/amora-financas.git
 cd amora-financas
-bash instalar.sh pessoal 8766
+bash scripts/instalar.sh pessoal 8766
 ```
 
-Abra http://127.0.0.1:8766 e use a chave do arquivo ~/.local/share/amora/pessoal/private/access. A base começa vazia. Para experimentar dados fictícios, execute bash instalar.sh demo 8765 e abra a porta 8765. Escolha Explorar demonstração.
+Abra http://127.0.0.1:8766 e use a chave do arquivo ~/.local/share/amora/pessoal/private/access. A base começa vazia. Para experimentar dados fictícios, execute bash scripts/instalar.sh demo 8765 e abra a porta 8765. Escolha Explorar demonstração.
 
-Sem systemd, execute python3 app.py "$HOME/.local/share/amora/pessoal/private" 8766 diretamente na pasta do código. Para iniciar o serviço no boot, use loginctl enable-linger "$USER" (pode exigir autorização). Para atualizar, git pull e repita o instalador. Para desinstalar, bash desinstalar.sh pessoal; os dados são preservados.
+Sem systemd, execute python3 src/backend/app.py "$HOME/.local/share/amora/pessoal/private" 8766 diretamente na pasta do código. Para iniciar o serviço no boot, use loginctl enable-linger "$USER" (pode exigir autorização). Para atualizar, git pull e repita o instalador. Para desinstalar, bash scripts/desinstalar.sh pessoal; os dados são preservados.
 
 ## Conectar seu banco
 
@@ -40,11 +40,26 @@ Configure AMORA_HOST no ambiente do processo com o hostname HTTPS real seguido d
 
 ## Privacidade e backups
 
-Cada pessoa deve usar sua própria instalação, preferencialmente em usuários de sistema separados, com credenciais próprias. SQLite não é criptografado pelo Amora. Proteja o disco, a chave e os backups. O administrador do servidor pode ler os arquivos. Nunca publique private/, bancos, chaves, tokens ou arquivos de configuração. Para backup consistente, execute python3 app.py CAMINHO_PRIVADO backup na pasta do código. Guarde também as chaves e configuração separadamente em local seguro.
+Cada pessoa deve usar sua própria instalação, preferencialmente em usuários de sistema separados, com credenciais próprias. SQLite não é criptografado pelo Amora. Proteja o disco, a chave e os backups. O administrador do servidor pode ler os arquivos. Nunca publique private/, bancos, chaves, tokens ou arquivos de configuração. Para backup consistente, execute python3 src/backend/app.py CAMINHO_PRIVADO backup na pasta do código. Guarde também as chaves e configuração separadamente em local seguro.
+
+## Estrutura do projeto
+
+```text
+src/
+  backend/     Servidor Python, Pluggy e notificações
+  frontend/    Interface, motor de cálculos e PWA
+    assets/    Ícones
+tests/
+  python/      Testes do backend
+  javascript/  Testes de cálculos
+  browser/     Testes de interface
+scripts/       Instalação e remoção
+docs/          Documentação técnica
+```
 
 ## Integração em outros projetos
 
-- engine.js: motor de cálculos JavaScript, exporta model, sum, shift e budgetStatus via CommonJS. Veja test.js e amora003_test.js para exemplos de entradas e resultados. Valores monetários em centavos inteiros.
+- engine.js: motor de cálculos JavaScript, exporta model, sum, shift e budgetStatus via CommonJS. Veja tests/javascript/test.js e tests/javascript/amora003_test.js para exemplos de entradas e resultados. Valores monetários em centavos inteiros.
 - pluggy.py: leitura e normalização de dados bancários; fetch recebe o diretório privado e retorna movimentos, informações da consulta e saldos. Não coloque credenciais no frontend.
 - app.py: servidor Python, SQLite, sessões e operações de planejamento.
 - automation.py e notify.cjs: consultas periódicas e notificações.
@@ -55,9 +70,9 @@ O endpoint POST /api é interno e exige sessão autenticada, X-Amora-Device e or
 ## Testes
 
 ```sh
-python3 -B -m unittest discover
-for f in test.js cascade_test.js nickname_test.js readonly_test.js installments_test.js amora00*_test.js; do node "$f"; done
-CHROME=/caminho/do/chromium node installments_ui_test.mjs
+PYTHONPATH=src/backend python3 -B -m unittest discover -s tests/python
+for f in tests/javascript/*.js; do node "$f"; done
+CHROME=/caminho/do/chromium node tests/browser/installments_ui_test.mjs
 ```
 
 O Amora é um projeto pessoal, sem garantia de disponibilidade ou exatidão bancária. Confira valores importantes no banco. Parcelas previstas são estimativas; dados incompletos podem limitar os cálculos.

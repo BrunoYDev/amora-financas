@@ -10,6 +10,7 @@ from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = Path(__file__).resolve().parent
+WEB = ROOT.parent / "frontend"
 TZ = ZoneInfo("America/Sao_Paulo")
 
 
@@ -278,11 +279,11 @@ class Handler(BaseHTTPRequestHandler):
                     purpose="any maskable") for size in (192,512)])
             return self.send(json.dumps(manifest).encode(),"application/manifest+json")
         if path in ("/amora-192.png","/amora-512.png","/amora-glass-192.png","/amora-glass-512.png","/amora-badge.png"):
-            return self.send((ROOT/path[1:].replace("amora-glass-","amora-")).read_bytes(),"image/png")
+            return self.send((WEB/"assets"/path[1:].replace("amora-glass-","amora-")).read_bytes(),"image/png")
         if path not in ("/", "/style.css", "/ui.js", "/engine.js", "/pwa.js", "/sw.js"):
             return self.send_error(404)
         self.send(
-            (ROOT / ("index.html" if path == "/" else path[1:])).read_bytes(),
+            (WEB / ("index.html" if path == "/" else path[1:])).read_bytes(),
             (
                 "text/html"
                 if path == "/"

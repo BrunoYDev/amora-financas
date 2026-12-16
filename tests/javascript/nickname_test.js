@@ -1,4 +1,4 @@
-const {model}=require("./engine"),assert=require("node:assert/strict");
+const {model}=require("../../src/frontend/engine"),assert=require("node:assert/strict");
 const rows=["N. Silva","Nome Silva","N. Silva"].map((name,i)=>({
  id:String(i),a:i?-100:100,name,contact:i===2?"b":"a",kind:"Pix",date:"2026-12-01",status:"confirmado"
 }));
