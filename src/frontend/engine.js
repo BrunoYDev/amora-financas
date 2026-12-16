@@ -1040,6 +1040,106 @@ function budgetStatus(M,cat) {
   const used = sum(spent), held = sum(planned);
   return {spent,planned,used,held,total:used+held};
 }
+// Funding is a local annotation. Never subtract it from the actual expense.
+function canFund(x){
+  return x.a>0 && x.status==="confirmado" && !x.ownTransfer && isOwnTransferCandidate(x);
+}
+function funding(all,s){
+  const byId=new Map(all.map(x=>[x.id,x]));
+  for(const x of all){
+    const choice=s["fund:"+x.id];
+    if(!choice || !canFund(x)) continue;
+    x.external=true;
+    x.review=x.ownTransferReview=false;
+    x.ownTransferReviewReason="";
+    x.income=0;
+    const y=byId.get(choice.payment);
+    if(!y || y.status!=="confirmado" || y.card || y.a>=0 ||
+       y.date.slice(0,7)!==x.date.slice(0,7) || y.cost<=(y.covered||0))continue;
+    x.applied=Math.min(x.a,y.cost-(y.covered||0),choice.amount??x.a);
+    x.payment=y.id;
+    y.covered=(y.covered||0)+x.applied;
+  }
+}
+
+// Assign the cash outflow to the invoice, independently of the ledger month.
+function cardPayments(data,current){
+  const month=data.today.slice(0,7), charges=[];
+  const cards=(data.s.bankSnapshot?.accounts||[]).filter(a=>a.card);
+  for(const card of cards){
+    const bills=card.bills||[], last=bills.at(-1);
+    const cycle=[...bills].reverse().find(b=>b.close && b.due);
+    const rows=current.all.filter(x=>x.card&&x.account===card.name);
+    const items=current.installmentGroups.flatMap(g=>g.items).filter(x=>x.account===card.name);
+    const billed=new Set(bills.map(b=>b.id));
+    // Earlier unpaid amounts can already be rolled into the latest invoice.
+    for(const b of bills){
+      if(b.remaining>0 && (b===last||b.due>=data.today))
+        charges.push({key:b.due<month?month:b.due.slice(0,7),date:b.due,cost:b.remaining,
+          account:card.name,name:"Fatura",details:rows.filter(x=>x.billId===b.id&&x.a<0)});
+    }
+    function due(date){
+      if(cycle){
+        const diff=(Number(date.slice(0,4))-Number(cycle.close.slice(0,4)))*12+
+          Number(date.slice(5,7))-Number(cycle.close.slice(5,7));
+        return addMonthsClamped(cycle.due,diff+(date>addMonthsClamped(cycle.close,diff)?1:0));
+      }
+      return shift(date.slice(0,7),1);
+    }
+    function add(x,date,cost,part){
+      if(!date||cost<=0||date.slice(0,7)<month||billed.has(x.billId))return;
+      if(bills.some(b=>b.due.slice(0,7)===date.slice(0,7)))return;
+      charges.push({key:date.slice(0,7),date,cost,account:card.name,
+        name:(x.person||"Compra")+(part?" · "+part:""),estimated:true});
+    }
+    for(const x of rows){
+      if(x.a>=0||x.kind==="Fatura"||x.cancelledInstallment||x.supersededBy)continue;
+      add(x,x.billDueDate||due(x.date),-x.a,x.part);
+    }
+    for(const x of items.filter(x=>x.estimated&&!x.beforeImported)){
+      const anchor=current.installmentGroupMap.get(x.groupId).items.find(it=>it.row);
+      if(!anchor)continue;
+      const base=bills.find(b=>b.id===anchor.billId)?.due||anchor.dueDate||due(anchor.row.date);
+      const n=x.number-anchor.number;
+      add(x,base.length===10?addMonthsClamped(base,n):shift(base,n),x.cost,x.part);
+    }
+  }
+  return charges;
+}
+function room(data,current){
+  const month=data.today.slice(0,7);
+  const income=sum(current.done,x=>x.income);
+  const external=sum(current.done.filter(x=>x.external),x=>x.a);
+  const covered=sum(current.done,x=>x.covered||0);
+  const expenses=sum(current.done);
+  const cards=cardPayments(data,current);
+  const wages=[1,2,3].map(i=>sum(current.all.filter(x=>x.kind==="Salário"&&
+    x.status==="confirmado"&&x.date.startsWith(shift(month,-i))),x=>x.income));
+  const wage=Math.min(...wages);
+  const steady=wage>0&&Math.max(...wages)<=wage*1.25;
+  let running=current.cash.balance, floor=Infinity, credit=Infinity;
+  const periods=[];
+  for(let i=0;i<4;i++){
+    const key=shift(month,i),view=i?model(data,key):current;
+    const incoming=i&&steady?wage:0;
+    const payments=[...cards.filter(x=>x.key===key),
+      ...view.open.map(x=>({name:x.name,cost:x.cost,date:x.due,estimated:true})),
+      ...view.pending.filter(x=>!x.card&&x.a<0&&!x.ownTransfer)
+        .map(x=>({name:x.person,cost:-x.a,date:x.date,estimated:true}))];
+    if(view.left)payments.push({name:"Para suas metas",cost:view.left,date:key+"-31"});
+    payments.sort((a,b)=>a.date.localeCompare(b.date));
+    const total=sum(payments);
+    if(running!=null){
+      running+=incoming-total;
+      floor=Math.min(floor,running);
+      if(i)credit=Math.min(credit,running);
+    }
+    periods.push({key,incoming,payments,total,running});
+  }
+  return {income,external,covered,expenses,periods,steady,
+    debit:running==null?null:Math.max(0,floor),
+    credit:running==null?null:floor<0?0:Math.max(0,credit)};
+}
 function model({ s, rows, today }, m) {
   const keys = Object.keys(s);
   function latest(prefix) {
@@ -1119,6 +1219,7 @@ function model({ s, rows, today }, m) {
     x.supersededBy = null;
   }
   detectOwnTransfers(all);
+  funding(all,s);
   let month = all
     .filter((x) => x.date.startsWith(m))
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -1217,4 +1318,4 @@ function model({ s, rows, today }, m) {
     installmentByRow,
   };
 }
-if (typeof module !== "undefined") module.exports = { model, sum, shift, budgetStatus };
+if (typeof module !== "undefined") module.exports = { model, sum, shift, budgetStatus, room };

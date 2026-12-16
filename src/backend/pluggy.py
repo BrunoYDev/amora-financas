@@ -180,7 +180,22 @@ def contact_secret(home):
     return key
 
 
-def fetch(home):
+def bill_summary(account,key):
+    from investments import amount
+    # Dates in this endpoint are civil dates encoded at midnight UTC.
+    bills=[]
+    for b in pages("/bills",key,accountId=account["id"]):
+        if b.get("totalAmountCurrencyCode","BRL")!="BRL" or b.get("totalAmount") is None:
+            continue
+        paid=sum(amount(y["amount"]) for y in b.get("payments") or []
+                 if y.get("currencyCode","BRL")=="BRL")
+        bills.append(dict(id=b["id"],due=b["dueDate"][:10],
+                          close=(b.get("billClosingDate") or "")[:10],
+                          remaining=max(0,amount(b["totalAmount"])-paid)))
+    return sorted(bills,key=lambda b:b["due"])
+
+
+def fetch(home, previous=None):
     cfg = home / "pluggy.json"
     if cfg.stat().st_mode & 0o077:
         raise ValueError()
@@ -232,6 +247,11 @@ def fetch(home):
                     entry["closeDate"] = close_date
                 if due_date:
                     entry["dueDate"] = due_date
+            if entry["card"] and previous is not None:
+                try:
+                    entry["bills"]=bill_summary(account,key)
+                except Exception:
+                    entry["bills"]=[]
             connector = state.get("connector")
             if isinstance(connector, dict) and isinstance(connector.get("name"), str) and connector["name"].strip():
                 bank = connector["name"].strip()
@@ -245,4 +265,11 @@ def fetch(home):
                 rows.append(row)
     if not rows:
         raise ValueError()
-    return rows, " · ".join(info), dict(asof=now.date().isoformat(), accounts=list(balances.values()))
+    snapshot=dict(asof=now.date().isoformat(),accounts=list(balances.values()))
+    if previous is not None:
+        from investments import collect
+        try:
+            snapshot["portfolio"]=collect(data["items"],key,pages,previous,snapshot["asof"])
+        except Exception:
+            snapshot["portfolio"]=dict(previous,stale=True)
+    return rows, " · ".join(info), snapshot

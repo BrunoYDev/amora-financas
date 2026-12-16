@@ -447,7 +447,7 @@ try {
   `);
   await cdp.waitFor("M.plans.length === 2 && M.due === 24990");
 
-  // Validar sw.js atualizado para amora-shell-20
+  // Validar sw.js atualizado para amora-shell-22
   await cdp.eval('go(3)');
   for (const name of ["Férias","Emergência"]) {
     await cdp.eval(`(()=>{
@@ -543,8 +543,38 @@ try {
   for(const [type,buttons] of [["mousePressed",1],["mouseReleased",0]])await cdp.send("Input.dispatchMouseEvent",{type,x:2,y:2,button:"left",buttons,clickCount:1});
   await cdp.waitFor("!dlg.open");
   console.log("AMORA-007 clique interno e externo OK");
+  await cdp.eval(`(()=>{
+    m=D.today.slice(0,7);
+    D.s.bankSnapshot={asof:D.today,accounts:[{name:"Banco",balance:0}],portfolio:{
+      asof:D.today,lots:{["a".repeat(24)]:{name:"Nome longo",product:"CDB",bank:"Banco",active:true,
+        events:[],balance:10200,profit:200,checked:D.today}}}};
+    go(3);
+    main.querySelector(".reserve-open").click();
+  })()`);
+  assert.ok(await cdp.eval('dlg.textContent.includes("CDB")&&!main.textContent.includes("Reserva sem conexão")'));
+  await cdp.eval("dlg.close();go(6)");
+  assert.ok(await cdp.eval('!main.textContent.match(/A conferir|Ajustar previsões|Identificar dinheiro/) && main.textContent.includes("Débito hoje")'));
+  await cdp.eval('document.querySelector("#payment-card button[aria-label]").click()');
+  assert.ok(await cdp.eval('document.querySelector("#payment-card").textContent.includes(periodName(shift(m,1)))'));
+  for(const width of [360,384,412,1024]){
+    await cdp.send("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:2,mobile:true});
+    for(const page of [3,6])assert.ok(await cdp.eval("go("+page+");document.documentElement.scrollWidth<=innerWidth"));
+  }
+  console.log("AMORA-010 CDB, navegação mensal e previsão sem formulário OK");
+  await cdp.eval(`(()=>{
+    const base={source:"pluggy",date:D.today,status:"confirmado",account:"A",card:false};
+    D.rows=[{...base,id:"entrada",kind:"Pix",a:1200,operation:"PIX",cat:"Same person transfer"},
+      {...base,id:"pagamento",kind:"Compra",cat:"Casa",a:-3500}];
+    go(6);
+    edit(M.done.find(x=>x.id==="entrada"));
+    [...dlg.querySelectorAll("button")].find(b=>b.textContent.includes("Veio de outra")).click();
+    const form=dlg.querySelector("form");
+    form.elements.payment.value="pagamento";
+    form.requestSubmit();
+  })()`);
+  await cdp.waitFor('!dlg.open && D.s["fund:entrada"]?.payment==="pagamento"');
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-20/);
+  assert.match(swText, /amora-shell-22/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();

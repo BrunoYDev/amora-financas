@@ -292,3 +292,9 @@ dialog.deck-dialog{overflow-x:hidden}
 
 dialog > .glossary-item + .glossary-item{margin-top:12px}
 dialog .glossary-item > p:first-child > b:first-child{color:var(--leaf)}
+.reserve-open{display:flex;justify-content:space-between;gap:12px;align-items:center;text-align:left;width:100%;background:transparent;color:var(--ink);font-size:16px}
+.reserve-open b{white-space:nowrap;color:var(--leaf)}
+#payment-card .row span{overflow-wrap:anywhere;min-width:0}
+#payment-card .row b{white-space:nowrap}
+#payment-card button[aria-label]{font-size:23px;min-width:44px;min-height:44px}
+dialog .glossary-item b{color:var(--leaf);font-weight:750}

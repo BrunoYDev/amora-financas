@@ -143,6 +143,22 @@ def is_demo():
     return home.name == "demo" or (home.name == "private" and home.parent.name == "demo")
 
 
+def validate_choice(prefix,suffix,v):
+    if prefix not in ("fund","bucket"):
+        raise ValueError()
+    if len(suffix)>200:
+        raise ValueError()
+    if v is None:
+        return
+    if prefix=="bucket":
+        if not re.fullmatch("[a-f0-9]{24}",suffix) or not isinstance(v,str) or not 1<=len(v.strip())<=48:
+            raise ValueError()
+    elif prefix=="fund":
+        if (not isinstance(v,dict) or set(v)!={"payment"}
+                or not isinstance(v["payment"],str) or len(v["payment"])>200):
+            raise ValueError()
+
+
 def action(p):
     op = p["op"]
     if scheduler and op in ("sync","wake","progress","subscribe","testPush"):
@@ -164,7 +180,7 @@ def action(p):
             sandbox = is_demo()
             source = "demo" if sandbox else "pluggy"
             config = {k:v for k,v in settings().items()
-                      if k.split(":")[0] in {"nickname","goal","override","limit","cap","plan","occ","sync","error","bankSnapshot","checked","attempt","delta"}
+                      if k.split(":")[0] in {"fund","bucket","nickname","goal","override","limit","cap","plan","occ","sync","error","bankSnapshot","checked","attempt","delta"}
                       or (sandbox and k.split(":")[0] in {"demo","edit","cash"})}
             return dict(allowDemo=sandbox, today=today(), pushKey=push_key, s=config,
                 rows=[dict(display_row(json.loads(raw)),source=source)
@@ -176,8 +192,10 @@ def action(p):
         elif op == "set":
             for k,v in p["values"].items():
                 prefix,sep,suffix = k.partition(":")
-                if not sep or not suffix or prefix not in {"nickname","goal","override","limit","cap","plan","occ"}:
+                if not sep or not suffix or prefix not in {"fund","bucket","nickname","goal","override","limit","cap","plan","occ"}:
                     raise ValueError("Somente planejamento e apelidos")
+                if prefix in ("fund","bucket"):
+                    validate_choice(prefix,suffix,v)
                 if prefix=="nickname" and v is not None and (not isinstance(v,str) or len(v)>70):
                     raise ValueError()
                 if prefix in ("plan","occ"):
@@ -193,7 +211,7 @@ def action(p):
             try:
                 from pluggy import fetch
 
-                rows, info, snapshot = fetch(home)
+                rows, info, snapshot = fetch(home, settings().get("bankSnapshot",{}).get("portfolio",{}))
             except PermissionError:
                 put(
                     "error",

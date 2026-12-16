@@ -384,7 +384,7 @@ function render() {
           '"/></svg>' +
           names[i],
         () => go(i),
-        (page===4?3:page) === i ? "active" : "",
+        (page===4||page===6?3:page) === i ? "active" : "",
       ),
     )
     .join("");
@@ -418,7 +418,7 @@ function render() {
             ),
         )
       : "") +
-    [home, ledger, bills, goals, simulate, dataPage][page]();
+    [home, ledger, bills, goals, simulate, dataPage, spending][page]();
 }
 function move(i) {
   m = shift(m, i);
@@ -476,6 +476,7 @@ function list(rows) {
                 catPT(x.cat),
                 x.part,
                 x.status === "confirmado" ? "" : "Em processamento",
+                x.external ? "Outra conta minha" : x.covered ? money(x.covered)+" de outra conta" : "",
                 x.ownTransfer ? "Entre contas próprias" : "",
                 x.ownTransferReview ? "Revisar transf. própria" : "",
                 x.cancelledInstallment ? "Cancelada (estorno)" : "",
@@ -729,6 +730,7 @@ function home(){
     '<section class="analysis"><div class="caption"><h2>Onde mais gastei</h2>'+btn("Ver tudo",()=>modal("Por categoria",groups(spent)),"link")+'</div>'+chart+'</section>'+
     '<section class="routes">'+
     (card?route("Cartões",art.card,"",position):"")+
+    route("Quanto posso gastar?",art.wallet,"Débito e crédito",()=>{m=D.today.slice(0,7);go(6)})+
     route("Contas previstas",icons[2],next?"Dia "+next.due.slice(-2)+" · "+privateMoney(M.due):"Sem vencimentos",()=>go(2))+
     (hasTarget(M.goal)&&free!=null?route("Quanto pode sobrar",icons[3],privateMoney(free),()=>modal("Quanto pode sobrar",calc())):"")+
     (showBalance?route("Diferença entre entradas e saídas",art.flow,privateMoney(net),flow):"")+
@@ -1327,7 +1329,7 @@ function edit(x) {
       (x.cancelRefundFor ? info("Devolução", "O valor da compra cancelada voltou por inteiro") : "") +
       (x.partialRefundReview ? info("Estorno parcial", "Só parte do valor voltou. As parcelas continuam no plano.") : "") +
       (x.supersededBy ? info("Observação", "O banco já confirmou esta movimentação.") : "") +
-      info("Apelido",x.nickname) +
+      fundingDetail(x)+info("Apelido",x.nickname) +
       info(raw.nameFromDescription || x.fromDescription ? "Nome na descrição" : "Nome no banco",x.displayOrigin) +
       (raw.description ? "<details><summary>Descrição original</summary>"+E(raw.description)+"</details>" : "") +
       (instItem ? btn("Ver parcelas da compra (" + E(instItem.part) + ")", () => installmentDeck(instItem.groupId, instItem.number), "inst-open-deck") : ""));
@@ -1547,9 +1549,149 @@ function capForm(cat) {
     v=>set(v.scope==="one"?{["cap:"+v.cat+":"+m]:pos(v.amount)}:
       {["limit:"+v.cat+":"+m]:pos(v.amount),["cap:"+v.cat+":"+m]:null}));
 }
+function fundingForm(x){
+  const choices=M.done.filter(y=>!y.card && y.cost>0 && y.a<0).map(y=>{
+    const left=y.cost-(y.covered||0)+(x.payment===y.id?x.applied:0);
+    return {...y,left};
+  }).filter(y=>y.left>0);
+  modal("Dinheiro de outra conta",
+    '<p>Use só se esse dinheiro já era seu e veio de uma conta fora do Amora. Ele sai da renda, mas continua no saldo.</p>'+
+    row(E(x.person),money(x.a))+
+    sel("payment","Qual gasto ele ajudou a pagar?",[["","Escolher depois"],
+      ...choices.map(y=>[y.id,isoDateBR(y.date)+" · "+y.person+" · "+money(y.left)])],x.payment)+
+    "<p>Usamos até o valor que falta pagar. O restante continua no saldo.</p>",
+    v=>set({["fund:"+x.id]:{payment:v.payment}}),"Confirmar origem");
+}
+function fundingDetail(x){
+  const payment=M.done.find(y=>y.id===x.payment);
+  return (x.covered?row("Da outra conta",money(x.covered))+row("Do saldo daqui",money(x.cost-x.covered))+
+    M.done.filter(y=>y.payment===x.id).map(y=>btn(E(y.person)+" · "+money(y.applied),()=>edit(y))).join(""):"")+
+    (canFund(x)?(x.external?row("Origem","Outra conta minha")+
+      (payment?row(E(payment.person),money(x.applied)):"<p>Sem gasto vinculado.</p>")+
+      btn("Desfazer origem",()=>set({["fund:"+x.id]:null})):"")+
+      btn(x.external?"Escolher gasto":"Veio de outra conta minha",()=>fundingForm(x)):"");
+}
+function helpText(terms){
+  return terms.map(([title,body])=>'<div class="glossary-item"><p><b>'+E(title)+'.</b> '+E(body)+'</p></div>').join("");
+}
+function helpHead(title,terms){
+  return '<div class="sec-head"><h2>'+title+'</h2>'+
+    btn("?",()=>modal(title,helpText(terms)),"help-pill")
+      .replace("<button",'<button aria-label="Entender '+title+'"')+'</div>';
+}
+function pagesModal(title,items,draw,index=0){
+  const pages=Math.ceil(items.length/5);
+  const move=n=>pagesModal(title,items,draw,index+n);
+  modal(title,(items.slice(index*5,index*5+5).map(draw).join("")||"<p>Sem movimentos informados.</p>")+
+    (pages>1?'<div class="row">'+(index?btn("Anterior",()=>move(-1)):"<span></span>")+
+      (index+1)+" / "+pages+(index+1<pages?btn("Próximo",()=>move(1)):"<span></span>")+'</div>':""));
+}
+function lastReturn(x){
+  const last=shift(D.today.slice(0,7),-1),prev=shift(last,-1);
+  const end=x.history?.[last],start=x.history?.[prev];
+  if(!x.events||!end||!start||end.day!==last+"-"+daysInMonth(last)||start.day!==prev+"-"+daysInMonth(prev))return null;
+  const flows=x.events.filter(e=>e.date.startsWith(last));
+  if(flows.some(e=>!["BUY","SELL"].includes(e.type)))return null;
+  return end.balance-start.balance-sum(flows,e=>e.type==="BUY"?e.a:-e.a);
+}
+function reserveCards(){
+  const snap=D.s.bankSnapshot||{},p=snap.portfolio||{};
+  const groups=new Map();
+  function group(bank,type,name){
+    const key=JSON.stringify([bank,type,name]);
+    if(!groups.has(key))groups.set(key,{bank,type,name,lots:[]});
+    return groups.get(key);
+  }
+  for(const [id,x] of Object.entries(p.lots||{})){
+    if(!x.active&&!x.events?.some(e=>e.date.startsWith(m)))continue;
+    const type=x.product==="Caixinha"?"Caixinha":"Investimento";
+    const label=type==="Investimento"&&x.product?x.product:(D.s["bucket:"+id]||x.name);
+    group(x.bank,type,label).lots.push({...x,id});
+  }
+  for(const a of (snap.accounts||[]).filter(a=>a.savings)){
+    const rows=M.done.filter(x=>x.account===a.name);
+    const yields=rows.filter(x=>x.operation==="RENDIMENTO_APLIC_FINANCEIRA");
+    group(bankLabel(a.bank||a.name),"Poupança",accountPT(a.name)).lots.push({
+      active:true,balance:a.balance,profit:yields.length?sum(yields,x=>x.a):null,
+      events:rows.map(x=>({date:x.date,a:Math.abs(x.a),type:x.a<0?"SELL":yields.includes(x)?"YIELD":"BUY"}))});
+  }
+  let html=p.stale?"<p>Aplicações desatualizadas. Tente atualizar os dados.</p>":"";
+  for(const {bank,type,name,lots} of groups.values()){
+    const savings=type==="Poupança",active=lots.filter(x=>x.active);
+    const total=(xs,fn)=>xs.length&&xs.every(x=>fn(x)!=null)?sum(xs,fn):null;
+    const profit=total(active,x=>x.profit),previous=total(lots,lastReturn);
+    const events=lots.flatMap(x=>x.events||[]).filter(e=>e.date.startsWith(m)).sort((a,b)=>b.date.localeCompare(a.date));
+    const moves=()=>pagesModal("Entradas e saídas · "+shortMonth(m),events,e=>row(isoDateBR(e.date)+" · "+
+      ({BUY:"Entrada",SELL:"Saída",YIELD:"Rendimento"}[e.type]||"Movimento"),money(e.a)));
+    const value=n=>n==null?"Não informado":money(n);
+    const label=savings?name:bank+" · "+name;
+    const status=profit==null?"":profit>0?"Rendeu "+money(profit):profit<0?"Perdeu "+money(-profit):"Sem variação";
+    const opening=()=>modal(E(label),
+      row("Saldo em "+isoDateBR(savings?snap.asof:p.asof),value(active.length?total(active,x=>x.balance):0))+
+      row(savings?"Rendimento no mês":active.some(x=>x.estimate)?"Ganho estimado desde a aplicação":"Ganho acumulado",value(profit))+
+      (savings?"":row("Rendimento no mês passado",previous==null?"Sem histórico suficiente":money(previous)))+
+      (lots.every(x=>x.events)?row("Entrou no mês",money(sum(events.filter(e=>e.type==="BUY"),e=>e.a)))+
+        row("Saiu no mês",money(sum(events.filter(e=>e.type==="SELL"),e=>e.a))):"<p>Histórico incompleto.</p>")+
+      (lots.some(x=>x.product==="CDB")?helpText([["CDB","Dinheiro aplicado no banco para render juros. O saldo pode mudar até o resgate."]]):"")+
+      (savings?"":btn("Ver aplicações",()=>pagesModal(E(label),lots,x=>
+        row(isoDateBR(x.start)||"Aplicação",x.active?value(x.balance):"Resgatada"))))+
+      btn("Entradas e saídas",moves));
+    html+='<article class="plan-piece">'+btn('<span>'+E(label)+'</span><b>'+
+      value(active.length?total(active,x=>x.balance):0)+'</b>',opening,"reserve-open")+
+      '<small>'+type+(status?" · "+status+(active.some(x=>x.estimate)?" (estimativa)":""):"")+'</small>'+
+      '<div class="goal-actions">'+btn("Detalhes",opening)+btn("Entradas e saídas",moves)+'</div></article>';
+  }
+  return html;
+}
+function paymentCard(periods,i=0){
+  const p=periods[i];
+  const turn=n=>$("#payment-card").innerHTML=paymentCard(periods,i+n);
+  const draw=x=>'<article class="plan-piece"><strong>'+E(x.name)+'</strong>'+
+    row(x.estimated?"Previsto":"A pagar",money(x.cost))+
+    (x.date.length===10&&x.name!=="Para suas metas"?row(x.estimated?"Data estimada":"Vencimento",isoDateBR(x.date)):"")+
+    (x.account?'<small>'+E(accountPT(x.account))+'</small>':"")+
+    (x.details?.length?btn("Ver compras",()=>pagesModal("Compras da fatura",x.details,y=>row(E(y.person),money(-y.a)))):"")+'</article>';
+  return '<div class="row">'+(i?btn("‹",()=>turn(-1)).replace("<button",'<button aria-label="Mês anterior dos pagamentos"'):"<span></span>")+
+    '<strong>'+periodName(p.key)+'</strong>'+(i+1<periods.length?btn("›",()=>turn(1)).replace("<button",'<button aria-label="Próximo mês dos pagamentos"'):"<span></span>")+'</div>'+
+    p.payments.slice(0,2).map(x=>row(E(x.name),money(x.cost))).join("")+
+    (p.payments.length?btn("Ver pagamentos ("+p.payments.length+")",()=>pagesModal("Pagamentos · "+periodName(p.key),p.payments,draw)):"<p>Sem pagamentos conhecidos.</p>")+
+    row("Total previsto",money(p.total))+(p.incoming?row("Renda prevista",money(p.incoming)):"")+
+    (p.running==null?"":row(p.running<0?"Pode faltar":"Sobra acumulada",money(Math.abs(p.running))));
+}
+function periodName(key){
+  return new Date(key+"-01T12:00Z").toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
+}
+function spending(){
+  if(!D.today.startsWith(m))return planningTabs()+sec("Quanto posso gastar?",
+    btn("Voltar ao mês atual",()=>{m=D.today.slice(0,7);render();}));
+  const r=room(D,M),incoming=M.done.filter(x=>x.income);
+  const value=n=>n==null?"Saldo indisponível":money(n);
+  const terms=[
+    ["Débito hoje","Usamos o saldo disponível e reservamos contas, faturas, parcelas e metas até o fim dos próximos três meses."],
+    ["Crédito à vista","Simulamos pagar a compra no mês que vem. Confira o limite e a data da fatura. Escolha débito ou crédito, sem somar os dois."],
+    ["Renda prevista","Só projetamos salários parecidos nos três meses anteriores. Usamos o menor total mensal. O que já entrou faz parte do saldo."],
+    ["Fatura","Descontamos os pagamentos informados pelo banco. Para compras ainda sem fatura, estimamos o vencimento pelo último fechamento."],
+    ["Estimativa","Os valores consideram os compromissos conhecidos por mês. Despesas novas e a ordem dos vencimentos podem mudar a sobra."]];
+  const warn=r.debit==null?"Atualize os dados bancários para consultar o saldo.":
+    D.s.bankSnapshot?.accounts?.some(a=>a.card&&!a.bills?.length)?"Fatura indisponível. Estimativa pelas compras do cartão.":
+    !r.steady?"Renda irregular ou pouco histórico. Só contamos o dinheiro disponível.":
+    "Estimativa com base nos últimos salários.";
+  return planningTabs()+'<section>'+helpHead("Quanto posso gastar?",terms)+
+    row("Débito hoje",value(r.debit))+row("Crédito à vista",value(r.credit))+
+    '<p>'+warn+'</p></section>'+
+    sec("Próximos pagamentos",'<div id="payment-card">'+paymentCard(r.periods)+'</div>')+
+    '<section>'+helpHead("Entradas e gastos",[
+      ["Dinheiro de outra conta","Se recebeu dinheiro de uma conta sua fora do Amora, abra o Pix no extrato e marque a origem. Isso evita contar o valor como renda."],
+      ["Gasto vinculado","Escolha o pagamento que esse dinheiro ajudou a cobrir. O Amora calcula a parte usada e mantém o gasto inteiro no extrato."]])+
+    row("Entradas",btn(money(r.income),()=>detail("Entradas",incoming)))+
+    row("Gastos",btn(money(r.expenses),()=>detail("Gastos",M.done.filter(x=>x.cost))))+
+    (r.external?row("De outras contas suas",btn(money(r.external),()=>detail("De outras contas",M.done.filter(x=>x.external))))+
+    row("Usado nos gastos",money(r.covered))+row("Gastos do seu orçamento",money(r.expenses-r.covered)):"")+
+    row("Saldo em conta",value(M.cash.balance))+'</section>';
+}
 function planningTabs(){
   return '<div class="planning">'+btn("Planejar",()=>go(3),page===3?"selected":"")+
-    btn("Simular",()=>go(4),page===4?"selected":"")+'</div>';
+    btn("Simular",()=>go(4),page===4?"selected":"")+btn("Posso gastar?",()=>go(6),page===6?"selected":"")+'</div>';
 }
 function meter(value,total,label){
   return '<progress class="budget-meter" aria-label="'+E(label)+'" max="'+Math.max(1,total)+'" value="'+
@@ -1589,7 +1731,7 @@ function reserveSection(html){
     '<div class="glossary-item"><p><b>Poupança.</b> Contamos o depósito quando vemos o dinheiro sair da conta e entrar na poupança. Ele fica fora do valor disponível para gastar.</p></div>'+
     '<div class="glossary-item"><p><b>Metas.</b> Se você guardar R$ 100 e retirar R$ 30, R$ 70 contam para todas as metas juntas. Se retirar mais do que guardou no mês, o progresso fica em zero.</p></div>'),"help-pill")
     .replace("<button",'<button type="button" aria-label="Entender caixinhas e poupança"');
-  return '<section><div class="sec-head"><h2>Caixinhas e poupança</h2>'+help+'</div>'+html+'</section>';
+  return '<section><div class="sec-head"><h2>Caixinhas, investimentos e poupança</h2>'+help+'</div>'+html+'</section>';
 }
 function goals(){
   const {goal,reserves:r,cash}=M, saved=cash.saved||0;
@@ -1600,11 +1742,12 @@ function goals(){
       (M.free!=null?row("Quanto pode sobrar",money(M.free)):""):
       '<p>'+(goal.pause?"Metas pausadas neste mês.":"Escolha um objetivo e quanto pretende guardar por mês.")+'</p>')+
     M.goals.map(goalCard).join("")+btn(M.goals.length?"+ Nova meta":"Definir meta",()=>goalForm(),"primary"))+
-    reserveSection(r.movements.length?
+    reserveSection(reserveCards()+(r.movements.length?
+      "<details><summary>Movimentos na conta</summary>"+
       row("Guardado",money(r.deposits))+row("Retirado",money(r.withdrawals))+row("Variação no mês",money(r.net))+
-      '<p>Mostramos só o que mudou neste mês.</p>'+
-      btn("Ver movimentações",()=>detail("Reservas do mês",r.movements)):
-      '<p>Nenhuma movimentação de reserva identificada neste mês. O banco pode não informar o destino.</p>')+
+      '<p>Estes movimentos podem aparecer nas aplicações acima. Não some os dois.</p>'+
+      btn("Ver movimentações",()=>detail("Reservas do mês",r.movements))+"</details>":
+      (D.s.bankSnapshot?.accounts?.some(a=>a.savings)||Object.keys(D.s.bankSnapshot?.portfolio?.lots||{}).length?"":"<p>O banco ainda não informou reservas.</p>")))+
     sec("Orçamento por categoria",'<p>Escolha quanto quer gastar por mês em cada categoria. O aviso não bloqueia compras.</p>'+
       Object.entries(M.caps).map(budgetCard).join("")+btn("+ Definir orçamento",()=>capForm()))+
     (hasTarget(goal)&&M.free!=null?sec("Como calculamos",calc()):"");

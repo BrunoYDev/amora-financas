@@ -80,3 +80,11 @@ O Amora é um projeto pessoal, sem garantia de disponibilidade ou exatidão banc
 ## Licença
 
 MIT. Use, modifique e integre o código inclusive em projetos comerciais, preservando o aviso de copyright e a licença.
+
+## Quanto posso gastar?
+
+Em Metas, abra **Posso gastar?**. A estimativa usa os saldos da conexão, as contas já previstas, metas, faturas e parcelas. As setas alternam entre o mês atual e os três seguintes. Débito e crédito são alternativas. Não some os valores. Para indicar um Pix recebido de uma conta sua fora da conexão, abra o lançamento no Extrato e confirme a origem.
+
+Em **Caixinhas, investimentos e poupança**, toque no produto para ver detalhes e movimentações. Os dados dependem do que o banco compartilha. O rendimento do mês anterior precisa de histórico de saldos.
+
+Para integração, importe room e model de engine.js e use room(data, model(data, data.today.slice(0,7))). Os valores são inteiros em centavos. Veja [cálculos, limites e testes](docs/AMORA-010.md).
