@@ -31,3 +31,13 @@ class Portfolio(unittest.TestCase):
         for field in ["reserve","outlook"]:
             with self.assertRaises(ValueError):
                 validate_choice(field,"2026-12",{})
+    def test_series(self):
+        from investments import identify
+        def key(rate,item="fake",tag="one"):
+            lot=dict(product="CDB",bank="Banco",name="Produto")
+            identify(item,dict(rate=rate,rateType="CDI"),lot,tag)
+            return lot["series"]
+        self.assertEqual(key(90),key(90.0,tag="two"))
+        self.assertNotEqual(key(90),key(105))
+        self.assertNotEqual(key(90),key(90,item="another"))
+        self.assertNotEqual(key(None),key(None,tag="two"))

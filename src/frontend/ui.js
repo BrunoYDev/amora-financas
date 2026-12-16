@@ -419,6 +419,7 @@ function render() {
         )
       : "") +
     [home, ledger, bills, goals, simulate, dataPage, spending][page]();
+  if(page===6)bindPayments();
 }
 function move(i) {
   m = shift(m, i);
@@ -453,10 +454,10 @@ function renameParty(x) {
   input.focus();
   input.select();
 }
-function withPencil(line, x) {
+function withPencil(line, x, action=()=>renameParty(x)) {
   const icon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 16L17 3Q18 2 19 3L21 5Q22 6 21 7L8 20L3 21Z M14 6L18 10 M13 21H21"/></svg>';
   return '<div class="party-line">' + line +
-    btn(icon, () => renameParty(x), "pencil").replace("<button", '<button type="button" aria-label="Editar apelido de '+E(x.person)+'"') + '</div>';
+    btn(icon, action, "pencil").replace("<button", '<button type="button" aria-label="Editar apelido de '+E(x.person)+'"') + '</div>';
 }
 function rowStatusLabel(status) {
   return status === "confirmado" ? "Lançado" : "Em processamento";
@@ -1594,19 +1595,26 @@ function lastReturn(x){
   if(flows.some(e=>!["BUY","SELL"].includes(e.type)))return null;
   return end.balance-start.balance-sum(flows,e=>e.type==="BUY"?e.a:-e.a);
 }
+function renameReserve(id,name,alias){
+  modal("Apelido da reserva",row("Nome do banco",E(name))+
+    field("alias","Como você chama essa reserva?",alias||"",'maxlength="48"')+
+    "<p>Vale para este grupo de aplicações. Deixe em branco para voltar ao nome original.</p>",
+    v=>set({["bucket:"+id]:v.alias.trim()||null}));
+}
 function reserveCards(){
   const snap=D.s.bankSnapshot||{},p=snap.portfolio||{};
   const groups=new Map();
-  function group(bank,type,name){
-    const key=JSON.stringify([bank,type,name]);
-    if(!groups.has(key))groups.set(key,{bank,type,name,lots:[]});
+  function group(bank,type,name,series=""){
+    const key=JSON.stringify([bank,type,series||name]);
+    if(!groups.has(key))groups.set(key,{bank,type,name,series,lots:[]});
     return groups.get(key);
   }
   for(const [id,x] of Object.entries(p.lots||{})){
     if(!x.active&&!x.events?.some(e=>e.date.startsWith(m)))continue;
     const type=x.product==="Caixinha"?"Caixinha":"Investimento";
-    const label=type==="Investimento"&&x.product?x.product:(D.s["bucket:"+id]||x.name);
-    group(x.bank,type,label).lots.push({...x,id});
+    const product=type==="Investimento"&&x.product?x.product:x.name;
+    const label=product+(x.rateLabel?" · "+x.rateLabel:"");
+    group(x.bank,type,label,x.series||id).lots.push({...x,id});
   }
   for(const a of (snap.accounts||[]).filter(a=>a.savings)){
     const rows=M.done.filter(x=>x.account===a.name);
@@ -1616,7 +1624,7 @@ function reserveCards(){
       events:rows.map(x=>({date:x.date,a:Math.abs(x.a),type:x.a<0?"SELL":yields.includes(x)?"YIELD":"BUY"}))});
   }
   let html=p.stale?"<p>Aplicações desatualizadas. Tente atualizar os dados.</p>":"";
-  for(const {bank,type,name,lots} of groups.values()){
+  for(const {bank,type,name,lots,series} of groups.values()){
     const savings=type==="Poupança",active=lots.filter(x=>x.active);
     const total=(xs,fn)=>xs.length&&xs.every(x=>fn(x)!=null)?sum(xs,fn):null;
     const profit=total(active,x=>x.profit),previous=total(lots,lastReturn);
@@ -1624,35 +1632,66 @@ function reserveCards(){
     const moves=()=>pagesModal("Entradas e saídas · "+shortMonth(m),events,e=>row(isoDateBR(e.date)+" · "+
       ({BUY:"Entrada",SELL:"Saída",YIELD:"Rendimento"}[e.type]||"Movimento"),money(e.a)));
     const value=n=>n==null?"Não informado":money(n);
-    const label=savings?name:bank+" · "+name;
+    const alias=series&&D.s["bucket:"+series];
+    const label=savings?name:bank+" · "+(alias||name);
+    const title=btn('<span>'+E(label)+'</span>',()=>opening(),"reserve-open");
+    const heading=savings?title:withPencil(title,{person:label},()=>renameReserve(series,name,alias));
     const status=profit==null?"":profit>0?"Rendeu "+money(profit):profit<0?"Perdeu "+money(-profit):"Sem variação";
     const opening=()=>modal(E(label),
-      row("Saldo em "+isoDateBR(savings?snap.asof:p.asof),value(active.length?total(active,x=>x.balance):0))+
+      (alias?row("Produto",E(name)):"")+row("Saldo em "+isoDateBR(savings?snap.asof:p.asof),value(active.length?total(active,x=>x.balance):0))+
       row(savings?"Rendimento no mês":active.some(x=>x.estimate)?"Ganho estimado desde a aplicação":"Ganho acumulado",value(profit))+
       (savings?"":row("Rendimento no mês passado",previous==null?"Sem histórico suficiente":money(previous)))+
       (lots.every(x=>x.events)?row("Entrou no mês",money(sum(events.filter(e=>e.type==="BUY"),e=>e.a)))+
         row("Saiu no mês",money(sum(events.filter(e=>e.type==="SELL"),e=>e.a))):"<p>Histórico incompleto.</p>")+
       (lots.some(x=>x.product==="CDB")?helpText([["CDB","Dinheiro aplicado no banco para render juros. O saldo pode mudar até o resgate."]]):"")+
-      (savings?"":btn("Ver aplicações",()=>pagesModal(E(label),lots,x=>
+      '<div class="reserve-actions">'+(savings?"":btn("Ver aplicações",()=>pagesModal(E(label),lots,x=>
         row(isoDateBR(x.start)||"Aplicação",x.active?value(x.balance):"Resgatada"))))+
-      btn("Entradas e saídas",moves));
-    html+='<article class="plan-piece">'+btn('<span>'+E(label)+'</span><b>'+
-      value(active.length?total(active,x=>x.balance):0)+'</b>',opening,"reserve-open")+
+      btn("Entradas e saídas",moves)+'</div>');
+    html+='<article class="plan-piece reserve-piece">'+heading+
+      btn(value(active.length?total(active,x=>x.balance):0),opening,"reserve-amount")+
       '<small>'+type+(status?" · "+status+(active.some(x=>x.estimate)?" (estimativa)":""):"")+'</small>'+
       '<div class="goal-actions">'+btn("Detalhes",opening)+btn("Entradas e saídas",moves)+'</div></article>';
   }
   return html;
 }
-function paymentCard(periods,i=0){
-  const p=periods[i];
-  const turn=n=>$("#payment-card").innerHTML=paymentCard(periods,i+n);
+function paymentDeck(periods){
+  return '<div id="payment-card"><div class="pay-track" tabindex="0" aria-label="Pagamentos por mês">'+
+    periods.map(p=>'<div class="pay-slide">'+paymentCard(p)+'</div>').join("")+'</div>'+
+    '<div class="pay-dots">'+periods.map((p,i)=>'<button type="button" aria-label="'+
+      E(periodName(p.key))+'" aria-pressed="'+(i===0)+'"></button>').join("")+'</div></div>';
+}
+function bindPayments(){
+  const track=$("#payment-card .pay-track");
+  if(!track)return;
+  const dots=[...document.querySelectorAll("#payment-card .pay-dots button")];
+  let active=0;
+  const select=i=>{
+    active=Math.max(0,Math.min(i,dots.length-1));
+    dots.forEach((b,j)=>b.setAttribute("aria-pressed",String(active===j)));
+    [...track.children].forEach((el,j)=>el.inert=j!==active);
+  };
+  const move=i=>{
+    const j=Math.max(0,Math.min(i,dots.length-1));
+    track.scrollTo({left:j*track.clientWidth,behavior:reduceMotion.matches?"instant":"smooth"});
+  };
+  select(0);
+  dots.forEach((b,i)=>b.onclick=()=>move(i));
+  track.onscroll=()=>{if(track.clientWidth)select(Math.round(track.scrollLeft/track.clientWidth));};
+  $("#payment-card").onkeydown=e=>{
+    const i=({ArrowLeft:active-1,ArrowRight:active+1,Home:0,End:dots.length-1})[e.key];
+    if(i==null)return;
+    e.preventDefault();
+    if(dots.includes(e.target))dots[Math.max(0,Math.min(i,dots.length-1))].focus();
+    move(i);
+  };
+}
+function paymentCard(p){
   const draw=x=>'<article class="plan-piece"><strong>'+E(x.name)+'</strong>'+
     row(x.estimated?"Previsto":"A pagar",money(x.cost))+
     (x.date.length===10&&x.name!=="Para suas metas"?row(x.estimated?"Data estimada":"Vencimento",isoDateBR(x.date)):"")+
     (x.account?'<small>'+E(accountPT(x.account))+'</small>':"")+
     (x.details?.length?btn("Ver compras",()=>pagesModal("Compras da fatura",x.details,y=>row(E(y.person),money(-y.a)))):"")+'</article>';
-  return '<div class="row">'+(i?btn("‹",()=>turn(-1)).replace("<button",'<button aria-label="Mês anterior dos pagamentos"'):"<span></span>")+
-    '<strong>'+periodName(p.key)+'</strong>'+(i+1<periods.length?btn("›",()=>turn(1)).replace("<button",'<button aria-label="Próximo mês dos pagamentos"'):"<span></span>")+'</div>'+
+  return '<strong>'+periodName(p.key)+'</strong>'+
     p.payments.slice(0,2).map(x=>row(E(x.name),money(x.cost))).join("")+
     (p.payments.length?btn("Ver pagamentos ("+p.payments.length+")",()=>pagesModal("Pagamentos · "+periodName(p.key),p.payments,draw)):"<p>Sem pagamentos conhecidos.</p>")+
     row("Total previsto",money(p.total))+(p.incoming?row("Renda prevista",money(p.incoming)):"")+
@@ -1679,7 +1718,7 @@ function spending(){
   return planningTabs()+'<section>'+helpHead("Quanto posso gastar?",terms)+
     row("Débito hoje",value(r.debit))+row("Crédito à vista",value(r.credit))+
     '<p>'+warn+'</p></section>'+
-    sec("Próximos pagamentos",'<div id="payment-card">'+paymentCard(r.periods)+'</div>')+
+    sec("Próximos pagamentos",paymentDeck(r.periods))+
     '<section>'+helpHead("Entradas e gastos",[
       ["Dinheiro de outra conta","Se recebeu dinheiro de uma conta sua fora do Amora, abra o Pix no extrato e marque a origem. Isso evita contar o valor como renda."],
       ["Gasto vinculado","Escolha o pagamento que esse dinheiro ajudou a cobrir. O Amora calcula a parte usada e mantém o gasto inteiro no extrato."]])+

@@ -296,5 +296,17 @@ dialog .glossary-item > p:first-child > b:first-child{color:var(--leaf)}
 .reserve-open b{white-space:nowrap;color:var(--leaf)}
 #payment-card .row span{overflow-wrap:anywhere;min-width:0}
 #payment-card .row b{white-space:nowrap}
-#payment-card button[aria-label]{font-size:23px;min-width:44px;min-height:44px}
 dialog .glossary-item b{color:var(--leaf);font-weight:750}
+.pay-track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+.pay-track::-webkit-scrollbar{display:none}
+.pay-slide{flex:0 0 100%;min-width:0;scroll-snap-align:start;scroll-snap-stop:always}
+.pay-slide>strong{justify-content:center;text-transform:capitalize;margin-bottom:12px}
+.pay-dots{display:flex;justify-content:center;margin:8px 0 -8px}
+.pay-dots button{display:grid;place-items:center;width:34px;min-height:40px;background:none;padding:0}
+.pay-dots button:after{content:"";width:9px;height:9px;background:var(--soft);opacity:.45;border-radius:20px}
+.pay-dots button[aria-pressed=true]:after{width:23px;background:var(--leaf);opacity:1}
+.reserve-piece .party-line{border:none}
+.reserve-piece .reserve-open{flex:1;min-width:0;padding:0;font-weight:700;overflow-wrap:anywhere}
+.reserve-piece .reserve-amount{display:block;padding:0;background:none;color:var(--leaf);font-size:21px;font-weight:750;text-align:left}
+.reserve-actions{display:grid;gap:12px;margin-top:20px}
+.reserve-actions button{min-height:46px}

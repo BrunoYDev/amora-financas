@@ -447,7 +447,7 @@ try {
   `);
   await cdp.waitFor("M.plans.length === 2 && M.due === 24990");
 
-  // Validar sw.js atualizado para amora-shell-22
+  // Validar sw.js atualizado para amora-shell-23
   await cdp.eval('go(3)');
   for (const name of ["Férias","Emergência"]) {
     await cdp.eval(`(()=>{
@@ -545,17 +545,38 @@ try {
   console.log("AMORA-007 clique interno e externo OK");
   await cdp.eval(`(()=>{
     m=D.today.slice(0,7);
-    D.s.bankSnapshot={asof:D.today,accounts:[{name:"Banco",balance:0}],portfolio:{
-      asof:D.today,lots:{["a".repeat(24)]:{name:"Nome longo",product:"CDB",bank:"Banco",active:true,
-        events:[],balance:10200,profit:200,checked:D.today}}}};
+    const lot={name:"Produto",product:"CDB",bank:"Banco",active:true,
+      events:[],balance:10200,profit:200,checked:D.today};
+    window.fixture={asof:D.today,accounts:[{name:"Banco",balance:0}],portfolio:{
+      asof:D.today,lots:{a:{...lot,series:"a".repeat(24),rateLabel:"90% do CDI"},
+        b:{...lot,series:"b".repeat(24),rateLabel:"105% do CDI",events:[{date:D.today,type:"SELL",a:500}]}}}};
+    D.s.bankSnapshot=window.fixture;
     go(3);
     main.querySelector(".reserve-open").click();
   })()`);
-  assert.ok(await cdp.eval('dlg.textContent.includes("CDB")&&!main.textContent.includes("Reserva sem conexão")'));
-  await cdp.eval("dlg.close();go(6)");
+  assert.ok(await cdp.eval('dlg.textContent.includes("90% do CDI")&&!dlg.textContent.includes("105%")&&main.querySelectorAll(".reserve-open").length===2'));
+  assert.ok(await cdp.eval('(()=>{const [a,b]=dlg.querySelectorAll(".reserve-actions button");return b.getBoundingClientRect().top-a.getBoundingClientRect().bottom>=10})()'));
+  await cdp.eval(`(()=>{
+    dlg.close();
+    main.querySelector(".reserve-piece .pencil").click();
+    dlg.querySelector("input").value="Viagem";
+    dlg.querySelector("form").requestSubmit();
+  })()`);
+  await cdp.waitFor('!dlg.open && D.s["bucket:"+"a".repeat(24)]==="Viagem"');
+  await cdp.eval('D.s.bankSnapshot=window.fixture;go(3)');
+  assert.ok(await cdp.eval('main.querySelector(".reserve-open").textContent.includes("Viagem")&&!main.querySelectorAll(".reserve-open")[1].textContent.includes("Viagem")'));
+  await cdp.eval('go(6)');
   assert.ok(await cdp.eval('!main.textContent.match(/A conferir|Ajustar previsões|Identificar dinheiro/) && main.textContent.includes("Débito hoje")'));
-  await cdp.eval('document.querySelector("#payment-card button[aria-label]").click()');
-  assert.ok(await cdp.eval('document.querySelector("#payment-card").textContent.includes(periodName(shift(m,1)))'));
+  await cdp.eval('document.querySelectorAll(".pay-dots button")[1].click()');
+  await cdp.waitFor('document.querySelectorAll(".pay-dots button")[1].getAttribute("aria-pressed")==="true"');
+  const slide=await cdp.eval('(()=>{const t=document.querySelector(".pay-track");t.scrollIntoView({block:"center",behavior:"instant"});const r=t.getBoundingClientRect();return {x:r.left+24,y:r.top+30,w:r.width}})()');
+  for(let i=0;i<=8;i++){
+    await cdp.send("Input.dispatchTouchEvent",{type:i?"touchMove":"touchStart",touchPoints:[{x:slide.x+i*(slide.w-48)/8,y:slide.y,id:7}]});
+    await new Promise(r=>setTimeout(r,20));
+  }
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+  await cdp.waitFor('document.querySelector(".pay-dots button").getAttribute("aria-pressed")==="true"');
+  console.log("AMORA-011 swipe mensal, apelidos, produtos e espaçamento OK");
   for(const width of [360,384,412,1024]){
     await cdp.send("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:2,mobile:true});
     for(const page of [3,6])assert.ok(await cdp.eval("go("+page+");document.documentElement.scrollWidth<=innerWidth"));
@@ -574,7 +595,7 @@ try {
   })()`);
   await cdp.waitFor('!dlg.open && D.s["fund:entrada"]?.payment==="pagamento"');
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-22/);
+  assert.match(swText, /amora-shell-23/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();

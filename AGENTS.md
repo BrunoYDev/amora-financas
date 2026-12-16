@@ -8,3 +8,4 @@
 - Antes de publicar, execute os testes de Python, JavaScript e navegador, incluindo AMORA-005 e AMORA-008. Atualize a versão do cache ao mudar a interface. Não use dados reais nos testes.
 
 - Leia docs/AMORA-010.md antes de alterar previsões e reservas. Use dados bancários e compromissos já existentes. Não reintroduza formulários de valores nesses painéis. Diferencie saldo zero de dado ausente, lançamento de vencimento e rendimento mensal de acumulado. Preserve o custo integral e a confirmação de origem por lançamento. Não publique dados privados. Execute também a regressão AMORA-010.
+- Consulte docs/AMORA-011.md. Não misture lotes com taxas distintas nem deduza nomes de caixinhas. Mantenha a navegação mensal por gesto, indicadores e teclado.

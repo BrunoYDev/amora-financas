@@ -44,6 +44,24 @@ def summarize(x, events):
     return lot
 
 
+def identify(item,x,lot,tag):
+    # A subscription can contain many lots. A rate identifies a series, not a named pocket.
+    import json
+    rate=x.get("rate")
+    index=str(x.get("rateType") or "").upper()
+    numeric=type(rate) in (int,float) and Decimal(str(rate)).is_finite()
+    if numeric and index=="CDI":
+        lot["rateLabel"]=f"{rate:g}% do CDI".replace(".",",")
+    parts=[item,lot["bank"],lot["product"],lot["name"],index,
+           str(Decimal(str(rate)).normalize()) if numeric else None,
+           x.get("ratePeriodicity"),x.get("fixedAnnualRate"),x.get("indexerAdditionalInfo")]
+    # Without any series information avoid merging unrelated anonymous lots.
+    if not numeric and not lot.get("product")=="Caixinha":
+        parts.append(tag)
+    raw=json.dumps(parts,sort_keys=True,ensure_ascii=False)
+    lot["series"]=hashlib.sha256(("series:"+raw).encode()).hexdigest()[:24]
+
+
 def collect(items, key, pages, previous, today, budget=10):
     old = previous.get("lots",{})
     lots = {}
@@ -55,9 +73,9 @@ def collect(items, key, pages, previous, today, budget=10):
             if not re.fullmatch(r"[a-zA-Z0-9-]+",uid):
                 continue
             tag=hashlib.sha256((item+":"+uid).encode()).hexdigest()[:24]
-            lots[tag]=(uid,x)
+            lots[tag]=(uid,x,item)
     result={}
-    for tag,(uid,x) in sorted(lots.items(),key=lambda pair:old.get(pair[0],{}).get("checked","")):
+    for tag,(uid,x,item) in sorted(lots.items(),key=lambda pair:old.get(pair[0],{}).get("checked","")):
         prior=old.get(tag,{})
         events=prior.get("events")
         checked=prior.get("checked","")
@@ -76,6 +94,7 @@ def collect(items, key, pages, previous, today, budget=10):
             except Exception:
                 pass
         lot=summarize(x,events)
+        identify(item,x,lot,tag)
         history=dict(prior.get("history",{}))
         if lot["balance"] is not None:
             history[today[:7]]=dict(day=today,balance=lot["balance"])
