@@ -1654,6 +1654,29 @@ function reserveCards(){
   }
   return html;
 }
+function paymentSummary(p){
+  if(p.running==null)return row("Saldo no fim do mês","Indisponível");
+  return row(p.running<0?"Quanto pode faltar":"Quanto pode sobrar",money(Math.abs(p.running)));
+}
+function paymentSection(periods){
+  const explainMonth=()=>{
+    const index=Math.max(0,[...document.querySelectorAll(".pay-dots button")].findIndex(b=>b.getAttribute("aria-pressed")==="true"));
+    const p=periods[index],start=index?periods[index-1].running:M.cash.balance;
+    modal("Previsão de "+periodName(p.key),
+      row(index?"Saldo do mês anterior":"Saldo de hoje",start==null?"Indisponível":money(start))+
+      (index?row("Quanto pode entrar",money(p.incoming)):"")+
+      row("Contas e metas",money(p.total))+paymentSummary(p)+
+      helpText([
+        ["Contas e metas","Somamos todos os pagamentos do mês e o que falta guardar para suas metas. O card mostra só os dois primeiros itens."],
+        ["Quanto pode sobrar","É o que deve restar no fim do mês depois de pagar as contas e separar o dinheiro das metas."],
+        ["Quanto pode faltar","É quanto você precisaria a mais para cobrir tudo. Se tiver R$ 100 e precisar de R$ 130, faltam R$ 30."],
+        ["De um mês para o outro","A sobra ou a falta passa para o mês seguinte. Somamos o salário previsto, se houver. Renda incerta fica de fora."]
+      ]));
+  };
+  return '<section><div class="sec-head"><h2>Próximos pagamentos</h2>'+
+    btn("?",explainMonth,"help-pill").replace("<button",'<button aria-label="Entender próximos pagamentos"')+
+    '</div>'+paymentDeck(periods)+'</section>';
+}
 function paymentDeck(periods){
   return '<div id="payment-card"><div class="pay-track" tabindex="0" aria-label="Pagamentos por mês">'+
     periods.map(p=>'<div class="pay-slide">'+paymentCard(p)+'</div>').join("")+'</div>'+
@@ -1694,8 +1717,8 @@ function paymentCard(p){
   return '<strong>'+periodName(p.key)+'</strong>'+
     p.payments.slice(0,2).map(x=>row(E(x.name),money(x.cost))).join("")+
     (p.payments.length?btn("Ver pagamentos ("+p.payments.length+")",()=>pagesModal("Pagamentos · "+periodName(p.key),p.payments,draw)):"<p>Sem pagamentos conhecidos.</p>")+
-    row("Total previsto",money(p.total))+(p.incoming?row("Renda prevista",money(p.incoming)):"")+
-    (p.running==null?"":row(p.running<0?"Pode faltar":"Sobra acumulada",money(Math.abs(p.running))));
+    (p.incoming?row("Quanto pode entrar",money(p.incoming)):"")+
+    row("Contas e metas",money(p.total))+paymentSummary(p);
 }
 function periodName(key){
   return new Date(key+"-01T12:00Z").toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
@@ -1718,7 +1741,7 @@ function spending(){
   return planningTabs()+'<section>'+helpHead("Quanto posso gastar?",terms)+
     row("Débito hoje",value(r.debit))+row("Crédito à vista",value(r.credit))+
     '<p>'+warn+'</p></section>'+
-    sec("Próximos pagamentos",paymentDeck(r.periods))+
+    paymentSection(r.periods)+
     '<section>'+helpHead("Entradas e gastos",[
       ["Dinheiro de outra conta","Se recebeu dinheiro de uma conta sua fora do Amora, abra o Pix no extrato e marque a origem. Isso evita contar o valor como renda."],
       ["Gasto vinculado","Escolha o pagamento que esse dinheiro ajudou a cobrir. O Amora calcula a parte usada e mantém o gasto inteiro no extrato."]])+

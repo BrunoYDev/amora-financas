@@ -9,3 +9,9 @@
 
 - Leia docs/AMORA-010.md antes de alterar previsões e reservas. Use dados bancários e compromissos já existentes. Não reintroduza formulários de valores nesses painéis. Diferencie saldo zero de dado ausente, lançamento de vencimento e rendimento mensal de acumulado. Preserve o custo integral e a confirmação de origem por lançamento. Não publique dados privados. Execute também a regressão AMORA-010.
 - Consulte docs/AMORA-011.md. Não misture lotes com taxas distintas nem deduza nomes de caixinhas. Mantenha a navegação mensal por gesto, indicadores e teclado.
+
+## Conclusão de tarefas
+
+Ao concluir cada tarefa com alterações no Amora, valide o resultado, faça commit das mudanças da tarefa e push para o GitHub. Confira se o commit chegou à branch remota. Se o envio falhar, informe a pendência. Preserve dados privados e alterações alheias à tarefa.
+
+Em Próximos pagamentos, mantenha a ajuda contextual no próprio card, com os valores do mês visível. Contas e metas inclui todos os itens, mesmo quando a prévia mostra apenas dois. Diferencie sobra, falta e saldo indisponível.

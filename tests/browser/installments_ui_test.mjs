@@ -447,7 +447,7 @@ try {
   `);
   await cdp.waitFor("M.plans.length === 2 && M.due === 24990");
 
-  // Validar sw.js atualizado para amora-shell-23
+  // Validar sw.js atualizado para amora-shell-24
   await cdp.eval('go(3)');
   for (const name of ["Férias","Emergência"]) {
     await cdp.eval(`(()=>{
@@ -569,6 +569,10 @@ try {
   assert.ok(await cdp.eval('!main.textContent.match(/A conferir|Ajustar previsões|Identificar dinheiro/) && main.textContent.includes("Débito hoje")'));
   await cdp.eval('document.querySelectorAll(".pay-dots button")[1].click()');
   await cdp.waitFor('document.querySelectorAll(".pay-dots button")[1].getAttribute("aria-pressed")==="true"');
+  await cdp.eval('document.querySelector("#payment-card").previousElementSibling.querySelector("button").click()');
+  assert.ok(await cdp.eval('dlg.open && dlg.textContent.includes(periodName(shift(m,1))) && dlg.querySelectorAll(".glossary-item b").length===4 && dlg.scrollWidth<=dlg.clientWidth'));
+  assert.ok(await cdp.eval('paymentSummary({running:0}).includes("Quanto pode sobrar") && paymentSummary({running:-3000}).includes("Quanto pode faltar") && paymentSummary({running:null}).includes("Indisponível")'));
+  await cdp.eval('dlg.close()');
   const slide=await cdp.eval('(()=>{const t=document.querySelector(".pay-track");t.scrollIntoView({block:"center",behavior:"instant"});const r=t.getBoundingClientRect();return {x:r.left+24,y:r.top+30,w:r.width}})()');
   for(let i=0;i<=8;i++){
     await cdp.send("Input.dispatchTouchEvent",{type:i?"touchMove":"touchStart",touchPoints:[{x:slide.x+i*(slide.w-48)/8,y:slide.y,id:7}]});
@@ -595,7 +599,7 @@ try {
   })()`);
   await cdp.waitFor('!dlg.open && D.s["fund:entrada"]?.payment==="pagamento"');
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-23/);
+  assert.match(swText, /amora-shell-24/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();
