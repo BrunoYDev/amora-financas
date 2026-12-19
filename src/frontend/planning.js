@@ -85,7 +85,8 @@ function project(data,state={entities:[],links:[]},options={}){
     events.push({id,nominalDate:date,date:date<data.today?data.today:date,amount:amount===null?null:checked(amount),direction,provenance,sourceRefs,certainty,status});
   };
   const range=(p,dir)=>p.amountRange?.[mode==="central"?"typical":mode==="conservative"?(dir==="in"?"min":"max"):(dir==="in"?"max":"min")]??null;
-  const settled=new Map(), used=new Map();
+  const charges=cardPayments(data,current);
+  const settled=new Map(), used=new Map(), groupAnchors=new Map(), groupOwners=new Map();
   for(const l of state.links||[]){
     const row=current.all.find(x=>x.id===l.movementId);
     const entity=entities.find(x=>x.id===l.entityId);
@@ -104,6 +105,16 @@ function project(data,state={entities:[],links:[]},options={}){
     used.set(l.movementId,total);
     const occurrence=l.occurrenceId+(l.role==="refund"?":refund":"");
     settled.set(occurrence,checked((settled.get(occurrence)||0)+l.amount));
+    const item=current.installmentByRow.get(row.id);
+    if(row.card&&item&&l.amount===Math.abs(row.a)&&entity.payload.recurrence){
+      const group=current.installmentGroupMap.get(item.groupId);
+      if(group&&!group.cancelReview&&!item.ambiguous){
+        if(!groupAnchors.has(entity.id))groupAnchors.set(entity.id,[]);
+        groupAnchors.get(entity.id).push({group,item,nominal});
+        if(!groupOwners.has(group.id))groupOwners.set(group.id,new Set());
+        groupOwners.get(group.id).add(entity.id);
+      }
+    }
     if(!row.card)confirmedFlows.push({id:l.id,date:row.date,amount:l.amount,direction:l.role==="payment"?"out":"in",sourceRefs:[l.entityId,l.movementId]});
   }
   const replaced=new Set(), shared=new Map(), splits=[];
@@ -145,7 +156,23 @@ function project(data,state={entities:[],links:[]},options={}){
           else if(mode!=="conservative")add(o.id+":refund",plusDays(o.date,q.refundDelayDays),remainingRefund,"in","user",[e.id,share.id],"uncertain");
         }
       }
-      const paid=settled.get(o.id)||0;
+      let paid=settled.get(o.id)||0;
+      // Derived coverage is not a confirmed bank link. Only a unique, full
+      // installment anchor with an aligned monthly schedule can cover future cash.
+      const anchors=groupAnchors.get(e.id)||[];
+      if(!paid&&amount!==null&&p.recurrence?.intervalMonths===1&&anchors.length){
+        const groups=new Set(anchors.map(a=>a.group.id));
+        if(groups.size===1&&groupOwners.get(anchors[0].group.id).size===1){
+          const matches=anchors.map(a=>a.group.items.find(it=>it.month===shift(o.date.slice(0,7),
+            (Number(a.item.month.slice(0,4))-Number(a.nominal.slice(0,4)))*12+Number(a.item.month.slice(5,7))-Number(a.nominal.slice(5,7))))).filter(Boolean);
+          const it=matches[0];
+          if(it&&matches.every(x=>x===it)&&!it.ambiguous&&!it.beforeImported&&it.cost===amount&&
+             (!it.row||!used.has(it.row.id))&&charges.some(c=>c.sourceId===it.sourceId&&c.part===it.part||it.billId&&c.billId===it.billId)){
+            paid=amount;
+            assumptions.push("installment_group_coverage:"+o.id);
+          }
+        }
+      }
       if(amount!==null)amount=Math.max(0,amount-paid);
       if(amount===0)continue;
       if(o.date<data.today){warnings.push("past_occurrence_unreconciled:"+o.id);balance=null;}
@@ -155,7 +182,7 @@ function project(data,state={entities:[],links:[]},options={}){
       warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;
     }
   }
-  for(const [i,c] of cardPayments(data,current).entries()){
+  for(const [i,c] of charges.entries()){
     const date=c.date.length===7?c.date+"-01":c.date;
     if(c.date.length===7)assumptions.push("card_due_day_unknown:"+c.account);
     add("card:"+i,date,c.cost,"out",c.estimated?"estimate":"bank",[c.account],c.estimated?"expected":"known");

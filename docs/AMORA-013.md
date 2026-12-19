@@ -96,3 +96,6 @@ Publicação: identificar supervisor e layout flat do M52; preparar release isol
 
 ## Conciliação parcelada — primeiro incremento
 Permite vincular parcela confirmada individual com billId conhecido, preservando valor original e limite por movimento. Exclui parcelas canceladas, substituídas ou em revisão pelo motor comum. Uma parcela não liquida o total da compra: vínculo parcial reduz apenas o valor efetivamente conciliado. Testes de parcela individual e compromisso maior aprovados. Ainda falta vincular grupo completo e suas projeções futuras sem duplicar recorrências; não considerar conciliação parcelada encerrada. Cache 36. Sem deploy.
+
+## Cobertura de grupo parcelado
+Uma parcela integral conciliada ancora a cobertura derivada das ocorrências mensais alinhadas do mesmo compromisso, apenas quando grupo único, não ambíguo, não cancelado, valor exato e cobrança identificada na projeção de faturas. Não cria vínculos bancários fictícios. Reembolso continua separado. Teste de três parcelas confirma ausência de duplicidade. Compra única pelo valor total e grupos ambíguos ainda exigem revisão; cobertura não é confirmação de pagamento. Cache 37.

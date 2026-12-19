@@ -118,3 +118,8 @@ assert.equal(installmentShared.periods[0].expectedInflows,6300);
 const largerCommitment={...cardExpense,payload:{...cardExpense.payload,amountRange:range(30000,30000,30000)}};
 const partialInstallment=project({...billedData,rows:[installmentPurchase]},{entities:[largerCommitment,cardShare],links:[cardLink]},{horizon:1});
 assert.equal(partialInstallment.periods[0].obligations,30000);
+const recurringCard={...cardExpense,payload:{...cardExpense.payload,dueDate:undefined,recurrence:{startDate:"2026-12-05",day:5,intervalMonths:1,endDate:"2027-02-05"}}};
+const recurringGroup=project({...billedData,rows:[installmentPurchase]},{entities:[recurringCard,cardShare],links:[cardLink]},{horizon:3});
+assert.deepEqual(recurringGroup.periods.map(p=>p.obligations),[10000,10000,10000]);
+assert.equal(recurringGroup.assumptions.filter(a=>a.startsWith("installment_group_coverage:")).length,2);
+assert.equal(recurringGroup.periods[1].expectedInflows,6300);

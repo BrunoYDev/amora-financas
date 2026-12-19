@@ -1082,14 +1082,14 @@ function cardPayments(data,current){
     for(const b of bills){
       if(b.remaining>0 && (b===last||b.due>=data.today))
         charges.push({key:b.due<month?month:b.due.slice(0,7),date:b.due,cost:b.remaining,
-          account:card.name,name:"Fatura",details:rows.filter(x=>x.billId===b.id&&x.a<0)});
+          account:card.name,name:"Fatura",billId:b.id,details:rows.filter(x=>x.billId===b.id&&x.a<0)});
     }
     function due(date){return projectedCardDue(card,date);}
     function add(x,date,cost,part){
       if(!date||cost<=0||date.slice(0,7)<month||billed.has(x.billId))return;
       if(bills.some(b=>b.due.slice(0,7)===date.slice(0,7)))return;
       charges.push({key:date.slice(0,7),date,cost,account:card.name,
-        name:(x.person||"Compra")+(part?" · "+part:""),estimated:true});
+        name:(x.person||"Compra")+(part?" · "+part:""),sourceId:x.sourceId||x.id,part,estimated:true});
     }
     for(const x of rows){
       if(x.a>=0||x.kind==="Fatura"||x.cancelledInstallment||x.supersededBy)continue;
