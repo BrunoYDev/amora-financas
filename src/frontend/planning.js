@@ -126,7 +126,9 @@ function project(data,state={entities:[],links:[]},options={}){
     if(["sharedExpense","allocation","scenario"].includes(e.kind))continue;
     if(!["income","commitment"].includes(e.kind)){warnings.push("unsupported_entity:"+e.id);continue;}
     const p=e.payload, dir=e.kind==="income"?"in":"out";
-    for(const o of occurrences(e,month+"-01",end)){
+    const singleDate=p.expectedDate||p.dueDate;
+    const historicalGroup=e.kind==="commitment"&&p.paymentMethod==="card"&&!p.recurrence&&singleDate<month+"-01"&&groupAnchors.has(e.id);
+    for(const o of occurrences(e,historicalGroup?singleDate:month+"-01",end)){
       if(p.legacyPlanKey){
         const k=p.legacyPlanKey+":"+o.date.slice(0,7);
         if(replaced.has(k)){warnings.push("duplicate_legacy_reference:"+k);balance=null;continue;}
@@ -187,10 +189,10 @@ function project(data,state={entities:[],links:[]},options={}){
       }
       if(amount!==null)amount=Math.max(0,amount-paid);
       if(amount===0)continue;
-      if(o.date<data.today){warnings.push("past_occurrence_unreconciled:"+o.id);balance=null;}
+      if(o.date<data.today){warnings.push("past_occurrence_unreconciled:"+o.id);balance=null;if(historicalGroup)amount=null;}
       add(o.id,cashDate,amount,dir,"user",[e.id],p.certainty||"expected",paid?"partial":"open");
     }
-    if((p.expectedDate||p.dueDate)<month+"-01" && (settled.get(e.id+":"+(p.expectedDate||p.dueDate))||0)<range(p,dir)){
+    if(!historicalGroup&&(p.expectedDate||p.dueDate)<month+"-01" && (settled.get(e.id+":"+(p.expectedDate||p.dueDate))||0)<range(p,dir)){
       warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;
     }
   }

@@ -133,3 +133,11 @@ const groupCandidate=project({...billedData,rows:[installmentPurchase]},{entitie
 assert.equal(groupCandidate.candidateGroups.purchase.total,30000);
 assert.equal(groupCandidate.candidateGroups.purchase.count,3);
 assert.equal(groupCandidate.candidateAmounts.purchase,10000);
+
+const oldPurchase={...installmentPurchase,date:"2026-11-01",purchaseDate:"2026-11-01"};
+const oldData={...billedData,rows:[oldPurchase],s:{...billedData.s,bankSnapshot:{...billedData.s.bankSnapshot,accounts:billedData.s.bankSnapshot.accounts.map(a=>a.card?{...a,bills:[{id:"b",close:"2026-11-10",due:"2026-11-17",remaining:0}]}:a)}}};
+const oldCommitment={...largerCommitment,payload:{...largerCommitment.payload,dueDate:"2026-11-01"}};
+const oldLink={...cardLink,occurrenceId:oldCommitment.id+":2026-11-01"};
+const oldResult=project(oldData,{entities:[oldCommitment],links:[oldLink]},{horizon:3});
+assert.deepEqual(oldResult.periods.map(p=>p.obligations),[10000,10000,0]);
+assert.ok(!oldResult.warnings.some(w=>w.startsWith("past_occurrence_unreconciled")));
