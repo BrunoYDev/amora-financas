@@ -115,3 +115,30 @@ class Planning(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.action(dict(op="planningLink",id=str(uuid.uuid4()),entityId=inc["id"],expectedRevision=1,occurrenceId=inc["id"]+":2026-12-01",movementId="in",amount=100,role="income"))
             app.db.close()
+
+    def test_legacy_backup_restore(self):
+        import sqlite3
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            live=root/"live"
+            live.mkdir(mode=0o700)
+            db=sqlite3.connect(live/"casa.sqlite")
+            db.executescript("CREATE TABLE movement(id text primary key,raw text,source text); CREATE TABLE settings(id text primary key,value text); INSERT INTO movement VALUES('synthetic','{\"id\":\"synthetic\",\"a\":123}','pluggy'); INSERT INTO settings VALUES('nickname:single:synthetic','\"Teste\"');")
+            backup=sqlite3.connect(root/"backup.sqlite")
+            db.backup(backup)
+            backup.close()
+            db.close()
+            app.init(live)
+            self.assertEqual(app.db.execute("SELECT count(*) FROM planning_entity").fetchone()[0],0)
+            self.assertEqual(app.db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+            self.assertEqual(app.action(dict(op="state"))["rows"][0]["a"],123)
+            app.db.close()
+            restored=sqlite3.connect(root/"restored.sqlite")
+            with sqlite3.connect(root/"backup.sqlite") as backup:
+                backup.backup(restored)
+            self.assertEqual(restored.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+            self.assertEqual(restored.execute("SELECT id,source FROM movement").fetchone(),("synthetic","pluggy"))
+            self.assertEqual(restored.execute("SELECT value FROM settings").fetchone()[0],'"Teste"')
+            self.assertIsNone(restored.execute("SELECT name FROM sqlite_master WHERE name='planning_entity'").fetchone())
+            restored.close()

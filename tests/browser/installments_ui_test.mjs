@@ -623,6 +623,16 @@ try {
   assert.match(report,/Cenário teste/);
   assert.match(report,/Divisão de despesas/);
   assert.doesNotMatch(report,/pluggy:b1:sal/);
+  // Render the exact generated report and print an actual PDF via Chromium.
+  await cdp.eval(`document.open();document.write(${JSON.stringify(report)});document.close();true`);
+  const pdf=await cdp.send("Page.printToPDF",{printBackground:true,paperWidth:8.27,paperHeight:11.69});
+  const pdfPath=path.join(tmpDir,"planning.pdf");
+  fs.writeFileSync(pdfPath,Buffer.from(pdf.data,"base64"));
+  assert.ok(fs.statSync(pdfPath).size>1000);
+  const pdfText=execFileSync("pdftotext",[pdfPath,"-"],{encoding:"utf8"});
+  assert.match(pdfText,/Projeção mensal/);
+  assert.match(pdfText,/Cenário teste/);
+  assert.doesNotMatch(pdfText,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
   assert.match(swText, /amora-shell-35/);
 
