@@ -141,3 +141,6 @@ Navegação Resumo, Previsões e Organizar com seleção acessível e seções o
 
 ### Formulários progressivos
 Valor previsto único por padrão, intervalo opcional, seletor de cartão contextual e preservação de recorrência ao editar. Cache 50.
+
+### Acabamento de conciliação e glossários
+Explicação dos três modos de projeção, busca ampliada e vínculos; identificação da movimentação e data nos vínculos existentes. Regressão Python, JavaScript e Chromium aprovada. Cache 51. Inspeção visual manual e homologação no M52 ainda pendentes.
