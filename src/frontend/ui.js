@@ -2219,18 +2219,19 @@ function sharedForm(expenses,e){
     field("other","Outra pessoa",other?.label||"","required maxlength=120")+
     sel("splitMode","Divisão",[["custom","Personalizada"],["equal","Igual"],["proportional","Proporcional à renda"]],p.mode||"custom")+
     '<div id="split-custom">'+field("weight","Sua parte (%)",self?String(self.weightBps/100):"50","inputmode=decimal")+'</div>'+
-    '<div id="split-income" hidden>'+sel("incomeSource","Sua renda",[["declared","Declarada"],...(salary!==null?[["bank","Salário identificado"]]:[])],p.incomeBasis?.source||(salary!==null?"bank":"declared"))+num("selfIncome","Sua renda mensal",p.incomeBasis?.self??salary)+num("otherIncome","Renda da outra pessoa",p.incomeBasis?.other)+'</div>'+
+    '<div id="split-income" hidden>'+(salary!==null?row("Salário identificado",money(salary)):p.incomeBasis?.source==="bank"?row("Última referência salarial",money(p.incomeBasis.self)):num("selfIncome","Renda estimada (opcional)",p.incomeBasis?.self))+num("otherIncome","Renda da outra pessoa",p.incomeBasis?.other)+'</div>'+
     sel("payer","Quem paga?",[["self","Eu"],["other","Outra pessoa"]],p.payerId===other?.id?"other":"self")+
     field("delay","Dias até o reembolso (opcional)",p.refundDelayDays??"","type=number min=0 max=365"),
     async f=>{try{
       let basis;
       let weight=f.splitMode==="equal"?5000:cents(f.weight);
       if(f.splitMode==="proportional"){
-        const a=f.incomeSource==="bank"?salary:pos(f.selfIncome),b=pos(f.otherIncome);
+        const source=salary!==null||p.incomeBasis?.source==="bank"?"bank":"declared";
+        const a=source==="bank"?(salary??p.incomeBasis?.self):pos(f.selfIncome),b=pos(f.otherIncome);
         if(f.selfIncome===""&&f.otherIncome===""&&p.mode==="proportional"&&!p.incomeBasis)weight=self.weightBps;
         else{
           if(a===null||b===null||a+b<=0)throw Error("Informe as duas rendas.");
-          weight=AmoraPlanning.incomeWeight(a,b);basis={source:f.incomeSource,self:a,other:b};
+          weight=AmoraPlanning.incomeWeight(a,b);basis={source,self:a,other:b};
         }
       }
       if(weight===null||weight<0||weight>10000)throw Error("Informe uma porcentagem de 0 a 100.");
