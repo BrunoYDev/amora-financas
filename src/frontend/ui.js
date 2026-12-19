@@ -2184,25 +2184,31 @@ function advancedForm(kind,entity){
     '<label>Nome<input name="label" required maxlength="120" value="'+E(p.label||"")+'"></label>'+
     (income?sel("category","Tipo", [["salary","Salário"],["variable","Renda variável"],["bonus","Extra"],["refund","Reembolso"],["other","Outra"]],p.category||"variable"):
       '<label>Categoria<input name="category" required maxlength="120" value="'+E(p.category||"Outros")+'"></label>')+
-    num("min","Valor mínimo",p.amountRange?.min,"required")+num("typical","Valor provável",p.amountRange?.typical,"required")+num("max","Valor máximo",p.amountRange?.max,"required")+
+    num("typical","Valor previsto",p.amountRange?.typical,"required")+
+    '<details class="advanced-range" '+(p.amountRange&&p.amountRange.min!==p.amountRange.max?"open":"")+'><summary>Variação do valor (opcional)</summary>'+num("min","Valor mínimo",p.amountRange?.min)+num("max","Valor máximo",p.amountRange?.max)+'</details>'+
     '<label>Data prevista<input type="date" name="date" required value="'+E(p.expectedDate||p.dueDate||r?.startDate||D.today)+'"></label>'+
     sel("repeat","Frequência",[["once","Uma vez"],["monthly","Mensal"]],r?"monthly":"once")+
     (income?sel("certainty","Certeza",[["expected","Esperada"],["uncertain","Incerta"]],p.certainty||"uncertain"):
       sel("paymentMethod","Pagamento",[["cash","Conta / Pix / débito"],["unknown","Ainda não sei"],["card","Meu cartão"],["externalCard","Cartão de outra pessoa"]],p.paymentMethod||"cash")+
-      sel("cardRef","Meu cartão (se aplicável)",[["","Escolha"],...(D.s.bankSnapshot?.accounts||[]).filter(a=>a.card).map(a=>[a.name,a.name])],p.cardRef||"")),
+      '<div id="advanced-card-field">'+sel("cardRef","Qual cartão?",[["","Escolha"],...(D.s.bankSnapshot?.accounts||[]).filter(a=>a.card).map(a=>[a.name,a.name])],p.cardRef||"")+'</div>'),
     async f=>{
       try{
-        const amountRange={min:pos(f.min),typical:pos(f.typical),max:pos(f.max)};
+        const amountRange={min:f.min===""?pos(f.typical):pos(f.min),typical:pos(f.typical),max:f.max===""?pos(f.typical):pos(f.max)};
         if(Object.values(amountRange).some(n=>n===null)||amountRange.min>amountRange.typical||amountRange.typical>amountRange.max)throw Error("Confira a ordem dos valores.");
         const payload={...p,label:f.label.trim(),category:f.category,amountRange};
         delete payload.expectedDate;delete payload.dueDate;delete payload.recurrence;
-        if(f.repeat==="monthly")payload.recurrence={startDate:f.date,day:Number(f.date.slice(-2)),intervalMonths:1};
+        if(f.repeat==="monthly")payload.recurrence={...r,startDate:f.date,day:f.date===r?.startDate?r.day:Number(f.date.slice(-2)),intervalMonths:r?.intervalMonths||1};
         else payload[income?"expectedDate":"dueDate"]=f.date;
         if(income)payload.certainty=f.certainty;
         else{payload.paymentMethod=f.paymentMethod;delete payload.cardRef;if(f.paymentMethod==="card"){if(!f.cardRef)throw Error("Escolha o cartão.");payload.cardRef=f.cardRef;}}
         await advancedSave("planningSave",{id:entity?.id||crypto.randomUUID(),kind,expectedRevision:entity?.revision||0,payload});
       }catch(err){alert(err.message);}
     });
+  if(!income){
+    const method=dlg.querySelector('[name="paymentMethod"]'), card=dlg.querySelector("#advanced-card-field");
+    const update=()=>{card.hidden=method.value!=="card";};
+    method.addEventListener("change",update);update();
+  }
 }
 
 function advancedExtras(state,result){

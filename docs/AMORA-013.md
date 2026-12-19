@@ -138,3 +138,6 @@ Compras importadas preservam a referência ao grupo bancário mesmo sem vínculo
 
 ### Organização visual do planejamento
 Navegação Resumo, Previsões e Organizar com seleção acessível e seções ocultas fora da seleção. Cartões mensais destacam saldo final; estados vazios orientam sem exigir cadastro. Teste Chromium cobre troca de seção e fluxos existentes. Cache 49.
+
+### Formulários progressivos
+Valor previsto único por padrão, intervalo opcional, seletor de cartão contextual e preservação de recorrência ao editar. Cache 50.
