@@ -312,7 +312,7 @@ dialog .glossary-item b{color:var(--leaf);font-weight:750}
 .reserve-actions button{min-height:46px}
 
 /* Planning navigation follows the existing glass surfaces. */
-.advanced-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 16px}
+.advanced-nav{position:sticky;top:0;z-index:3;background:var(--paper);padding:8px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 16px}
 .advanced-nav button{min-width:0;padding-inline:6px;white-space:normal}
 [data-advanced-section][hidden]{display:none!important}
 

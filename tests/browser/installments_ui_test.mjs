@@ -608,6 +608,12 @@ try {
   await cdp.eval('document.querySelector("#advanced-horizon").value="4";document.querySelector("#advanced-horizon").dispatchEvent(new Event("change"))');
   await cdp.waitFor('document.querySelectorAll("#advanced-projection .pay-slide").length===4');
 
+  await cdp.eval('[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="Divisão de despesas").click()');
+  assert.ok(await cdp.eval('!document.querySelector("[data-advanced-section=details]").hidden && getComputedStyle(document.querySelector(".advanced-nav")).position==="sticky"'));
+  await cdp.eval('document.querySelector(".advanced-nav button").click()');
+  assert.ok(await cdp.eval('!document.querySelector("[data-advanced-section=overview]").hidden'));
+  await cdp.eval('document.querySelectorAll(".advanced-nav button")[2].click();go(3);go(7)');
+  await cdp.waitFor('document.querySelector("[data-advanced-section=overview]")?.hidden===false');
   await cdp.eval('[...document.querySelectorAll(".advanced-nav button")][1].click()');
   assert.ok(await cdp.eval('!document.querySelector("[data-advanced-section=entries]").hidden && document.querySelector("[data-advanced-section=overview]").hidden'));
   await cdp.eval(`[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Receita").click();
@@ -645,7 +651,7 @@ try {
   assert.match(pdfText,/Cenário teste/);
   assert.doesNotMatch(pdfText,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-55/);
+  assert.match(swText, /amora-shell-56/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();

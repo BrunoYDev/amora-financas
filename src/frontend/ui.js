@@ -352,6 +352,7 @@ function go(n) {
   const direction=Math.sign(n-page);
   const previous=$("nav .active")?.getBoundingClientRect();
   const tab=$(".planning .selected")?.getBoundingClientRect();
+  if(n===7&&page!==7)advancedSection="overview";
   page = n;
   filter = {};
   render();
@@ -2142,12 +2143,12 @@ async function loadAdvanced(){
     const result=AmoraPlanning.project(D,state,{mode:advancedMode,horizon:advancedHorizon,scenarioId:advancedScenario||undefined,extendedMatching:advancedExtendedMatching});
     const entities=state.entities.filter(e=>!e.archived&&["income","commitment"].includes(e.kind));
     const content=$("#advanced-content");
-    content.innerHTML='<nav class="advanced-nav" aria-label="Seções do planejamento">'+[["overview","Resumo"],["entries","Previsões"],["details","Organizar"]].map(([id,label])=>btn(label,()=>{advancedSection=id;showAdvancedSection();},advancedSection===id?"primary":"")).join("")+'</nav><section data-advanced-section="overview"><div class="goal-actions">'+
+    content.innerHTML='<div class="advanced-nav" role="navigation" aria-label="Seções do planejamento">'+[["overview","Resumo"],["entries","Previsões"],["details","Organizar"]].map(([id,label])=>btn(label,()=>{advancedSection=id;showAdvancedSection();scrollTo(0,0);},advancedSection===id?"primary":"")).join("")+'</div><section data-advanced-section="overview"><div class="goal-actions">'+
       [["conservative","Cauteloso"],["central","Provável"],["favorable","Favorável"]].map(([id,label])=>btn(label,()=>{advancedMode=id;loadAdvanced();},advancedMode===id?"primary":"")).join("")+'</div>'+
       '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
       helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["Possível falta","Valor necessário para evitar saldo negativo durante o mês, considerando saldo acumulado, receitas e pagamentos por data. Salário automático estimado pela data habitual identificada no histórico; pagamentos no mesmo dia entram primeiro. Não é necessariamente o déficit final."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
       (result.warnings.length?'<p>Dados a conferir</p>':"")+
-      btn("Divisão de despesas",()=>{advancedSection="details";showAdvancedSection();})+advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
+      btn("Divisão de despesas",()=>{advancedSection="details";showAdvancedSection();scrollTo(0,0);})+advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
       '</section><section data-advanced-section="entries"><h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+(e.payload.purchaseRef?"":btn("Editar",()=>advancedForm(e.kind,e)))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
       '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+btn("Usar compra parcelada",()=>importPurchase(state))+'</div></section><section data-advanced-section="details">'+advancedExtras(state,result)+'</section>';
     showAdvancedSection();
