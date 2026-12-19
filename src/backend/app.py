@@ -306,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(json.dumps(manifest).encode(),"application/manifest+json")
         if path in ("/amora-192.png","/amora-512.png","/amora-glass-192.png","/amora-glass-512.png","/amora-badge.png"):
             return self.send((WEB/"assets"/path[1:].replace("amora-glass-","amora-")).read_bytes(),"image/png")
-        if path not in ("/", "/style.css", "/ui.js", "/engine.js", "/pwa.js", "/sw.js"):
+        if path not in ("/", "/style.css", "/ui.js", "/engine.js", "/planning.js", "/pwa.js", "/sw.js"):
             return self.send_error(404)
         self.send(
             (WEB / ("index.html" if path == "/" else path[1:])).read_bytes(),

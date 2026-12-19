@@ -384,7 +384,7 @@ function render() {
           '"/></svg>' +
           names[i],
         () => go(i),
-        (page===4||page===6?3:page) === i ? "active" : "",
+        (page===4||page===6||page===7?3:page) === i ? "active" : "",
       ),
     )
     .join("");
@@ -418,8 +418,9 @@ function render() {
             ),
         )
       : "") +
-    [home, ledger, bills, goals, simulate, dataPage, spending][page]();
+    [home, ledger, bills, goals, simulate, dataPage, spending, advancedPlanning][page]();
   if(page===6)bindPayments();
+  if(page===7)loadAdvanced();
 }
 function move(i) {
   m = shift(m, i);
@@ -1797,7 +1798,7 @@ function reserveSection(html){
 }
 function goals(){
   const {goal,reserves:r,cash}=M, saved=cash.saved||0;
-  return planningTabs()+sec("Economia do mês",
+  return planningTabs()+sec("Planejamento financeiro",'<p>Organize receitas e compromissos futuros em um plano separado.</p>'+btn("Abrir planejamento avançado",()=>go(7),"primary"))+sec("Economia do mês",
     (hasTarget(goal)?(goal.min?row("Mínimo total",money(goal.min)):"")+row("Objetivo do mês",money(goal.ideal))+
       (r.movements.length||D.s.demo?meter(saved,goal.ideal,"Progresso das metas")+row("Falta guardar",money(M.left)):
         '<p>Sem depósitos identificados para medir o progresso.</p>')+
@@ -2121,3 +2122,61 @@ window.addEventListener("pageshow",e=>{
 });
 if (token || device) restore();
 else loginForm();
+
+let advancedMode="central", advancedHorizon=4, advancedRequest=0;
+function advancedPlanning(){
+  return planningTabs()+sec("Planejamento avançado",btn("Voltar às metas",()=>go(3))+
+    '<p>Projeção a partir do saldo atual, sem alterar seu extrato.</p><div id="advanced-content" aria-live="polite">Carregando planejamento…</div>');
+}
+async function loadAdvanced(){
+  const request=++advancedRequest;
+  try{
+    const state=await api("planningState");
+    if(page!==7||request!==advancedRequest)return;
+    const result=AmoraPlanning.project(D,state,{mode:advancedMode,horizon:advancedHorizon});
+    const entities=state.entities.filter(e=>!e.archived&&["income","commitment"].includes(e.kind));
+    const content=$("#advanced-content");
+    content.innerHTML='<div class="goal-actions">'+
+      [["conservative","Cauteloso"],["central","Provável"],["favorable","Favorável"]].map(([id,label])=>btn(label,()=>{advancedMode=id;loadAdvanced();},advancedMode===id?"primary":"")).join("")+'</div>'+
+      '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
+      btn("?",()=>modal("Entenda a projeção","<p><b>Saldo previsto:</b> saldo ao final do mês após receitas e pagamentos estimados.</p><p><b>Menor saldo:</b> menor valor durante o mês, mesmo antes de receber.</p><p><b>A conferir:</b> faltam dados para calcular com segurança.</p><p>Os cenários usam os limites informados, não probabilidades.</p>"),"help-pill")+
+      (result.warnings.length?'<p>Existem dados ou previsões a conferir. Não trate esta projeção como saldo garantido.</p>':"")+
+      result.periods.map(p=>'<article class="plan-piece"><strong>'+E(p.month||p.key)+'</strong>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+'</article>').join("")+
+      '<h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+btn("Editar",()=>advancedForm(e.kind,e))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
+      '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+'</div>';
+    $("#advanced-horizon").onchange=e=>{advancedHorizon=Number(e.target.value);loadAdvanced();};
+  }catch(err){if(page===7&&request===advancedRequest)$("#advanced-content").textContent="Não foi possível carregar o planejamento. Tente abrir novamente.";}
+}
+async function advancedSave(op,payload){
+  try{
+    const result=await api(op,payload);
+    if(result.conflict)throw Error("O planejamento mudou. Abra novamente.");
+    dlg.close();await loadAdvanced();
+  }catch(err){alert(err.message);}
+}
+function advancedForm(kind,entity){
+  const p=entity?.payload||{}, income=kind==="income", r=p.recurrence;
+  modal(income?"Receita prevista":"Compromisso previsto",
+    '<label>Nome<input name="label" required maxlength="120" value="'+E(p.label||"")+'"></label>'+
+    (income?sel("category","Tipo", [["salary","Salário"],["variable","Renda variável"],["bonus","Extra"],["refund","Reembolso"],["other","Outra"]],p.category||"variable"):
+      '<label>Categoria<input name="category" required maxlength="120" value="'+E(p.category||"Outros")+'"></label>')+
+    num("min","Valor mínimo",p.amountRange?.min,"required")+num("typical","Valor provável",p.amountRange?.typical,"required")+num("max","Valor máximo",p.amountRange?.max,"required")+
+    '<label>Data prevista<input type="date" name="date" required value="'+E(p.expectedDate||p.dueDate||r?.startDate||D.today)+'"></label>'+
+    sel("repeat","Frequência",[["once","Uma vez"],["monthly","Mensal"]],r?"monthly":"once")+
+    (income?sel("certainty","Certeza",[["expected","Esperada"],["uncertain","Incerta"]],p.certainty||"uncertain"):
+      sel("paymentMethod","Pagamento",[["cash","Conta / Pix / débito"],["unknown","Ainda não sei"],["card","Cartão"]],p.paymentMethod||"cash")+
+      sel("cardRef","Cartão (se aplicável)",[["","Escolha"],...(D.s.bankSnapshot?.accounts||[]).filter(a=>a.card).map(a=>[a.name,a.name])],p.cardRef||"")),
+    async f=>{
+      try{
+        const amountRange={min:pos(f.min),typical:pos(f.typical),max:pos(f.max)};
+        if(Object.values(amountRange).some(n=>n===null)||amountRange.min>amountRange.typical||amountRange.typical>amountRange.max)throw Error("Confira a ordem dos valores.");
+        const payload={...p,label:f.label.trim(),category:f.category,amountRange};
+        delete payload.expectedDate;delete payload.dueDate;delete payload.recurrence;
+        if(f.repeat==="monthly")payload.recurrence={startDate:f.date,day:Number(f.date.slice(-2)),intervalMonths:1};
+        else payload[income?"expectedDate":"dueDate"]=f.date;
+        if(income)payload.certainty=f.certainty;
+        else{payload.paymentMethod=f.paymentMethod;delete payload.cardRef;if(f.paymentMethod==="card"){if(!f.cardRef)throw Error("Escolha o cartão.");payload.cardRef=f.cardRef;}}
+        await advancedSave("planningSave",{id:entity?.id||crypto.randomUUID(),kind,expectedRevision:entity?.revision||0,payload});
+      }catch(err){alert(err.message);}
+    });
+}

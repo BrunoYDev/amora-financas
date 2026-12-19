@@ -598,8 +598,16 @@ try {
     form.requestSubmit();
   })()`);
   await cdp.waitFor('!dlg.open && D.s["fund:entrada"]?.payment==="pagamento"');
+  await cdp.eval('go(7)');
+  await cdp.waitFor('document.querySelector("#advanced-content")?.textContent.includes("Receitas e compromissos")');
+  await cdp.eval(`[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Receita").click();
+    const form=dlg.querySelector("form");
+    form.elements.label.value="Receita teste";
+    for(const key of ["min","typical","max"])form.elements[key].value="100";
+    form.requestSubmit();`);
+  await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Receita teste")');
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-24/);
+  assert.match(swText, /amora-shell-25/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();
