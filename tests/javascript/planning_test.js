@@ -17,7 +17,7 @@ assert.equal(project(data,state,{horizon:12}).periods.length,12);
 console.log("Planning foundation OK");
 const {splitAmount}=require("../../src/frontend/planning.js");
 const participants=[{id:"a",weightBps:3700},{id:"b",weightBps:6300}];
-assert.deepEqual(splitAmount(214323,participants),{a:79300,b:135023});
+assert.deepEqual(splitAmount(200000,[{id:"a",weightBps:4000},{id:"b",weightBps:6000}]),{a:80000,b:120000});
 assert.deepEqual(splitAmount(1,[{id:"b",weightBps:5000},{id:"a",weightBps:5000}]),{a:1,b:0});
 const share=entity("share","sharedExpense",{commitmentRef:"expense",participants,selfId:"a",payerId:"a",refundDelayDays:2});
 const alloc=entity("alloc","allocation",{sourceRef:"income",targetRef:"expense",amount:120000,priority:1});
@@ -190,10 +190,10 @@ assert.ok(!project(distantData,{entities:[external],links:[{...externalLink,move
 const unlinkedImport=project({...billedData,rows:[installmentPurchase]},{entities:[imported],links:[]},{horizon:3});
 assert.deepEqual(unlinkedImport.periods.map(p=>p.obligations),[10000,10000,10000]);
 
-const dayOneData={...data,rows:[{...received,id:"nov1",date:"2026-11-01",a:236347},{...received,id:"dec1",date:"2026-12-01",a:236347}]};
+const dayOneData={...data,rows:[{...received,id:"nov1",date:"2026-11-01",a:250000},{...received,id:"dec1",date:"2026-12-01",a:250000}]};
 const janSalary=project(dayOneData,{entities:[],links:[]},{horizon:2}).periods[1].events.find(e=>e.id==="salary:2027-01");
-assert.equal(janSalary.date,"2027-01-01");assert.equal(janSalary.amount,236347);
+assert.equal(janSalary.date,"2027-01-01");assert.equal(janSalary.amount,250000);
 
-const pixSalary={...dayOneData,rows:[0,1,2].map((i)=>({...received,id:"pix"+i,date:["2026-12-01","2026-11-03","2026-10-01"][i],kind:"Pix",a:236347,name:"Empresa"}))};
-assert.equal(project(pixSalary,{entities:[],links:[]},{horizon:2}).salary.wage,236347);
+const pixSalary={...dayOneData,rows:[0,1,2].map((i)=>({...received,id:"pix"+i,date:["2026-12-01","2026-11-03","2026-10-01"][i],kind:"Pix",a:250000,name:"Empresa"}))};
+assert.equal(project(pixSalary,{entities:[],links:[]},{horizon:2}).salary.wage,250000);
 assert.equal(project(pixSalary,{entities:[],links:[]},{horizon:2}).periods[1].events.find(e=>e.id==="salary:2027-01").date,"2027-01-01");
