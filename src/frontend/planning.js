@@ -94,9 +94,10 @@ function project(data,state={entities:[],links:[]},options={}){
     const nominal=l.occurrenceId?.slice(-10);
     const validOccurrence=entity&&nominal&&occurrences(entity,nominal.slice(0,7)+"-01",shift(nominal.slice(0,7),1)+"-01").some(o=>o.id===l.occurrenceId);
     const validRole=entity&&(entity.kind==="income"?l.role==="income":entity.kind==="commitment"&&(l.role==="payment"||(l.role==="refund"&&share?.payload.payerId===share?.payload.selfId&&!!share)));
-    const cardKnown=!row?.card||(data.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===row.account);
+    const cardKnown=!row?.card||(data.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===row.account&&row.billId&&a.bills?.some(b=>b.id===row.billId&&Number.isSafeInteger(b.remaining)&&b.remaining>=0));
+    const cardShareValid=!row?.card||!share||share.payload.payerId===share.payload.selfId;
 
-    if(!row||!entity||!validOccurrence||!validRole||!cardKnown||row.status!=="confirmado"||(row.card&&(l.role!=="payment"||entity.payload.paymentMethod!=="card"||entity.payload.cardRef!==row.account||row.part))||row.ownTransfer||row.ownTransferReview||row.neutral||["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)||row.date>data.today||
+    if(!row||!entity||!validOccurrence||!validRole||!cardKnown||!cardShareValid||row.status!=="confirmado"||(row.card&&(l.role!=="payment"||entity.payload.paymentMethod!=="card"||entity.payload.cardRef!==row.account||row.part))||row.ownTransfer||row.ownTransferReview||row.neutral||["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)||row.date>data.today||
       (l.role!=="payment"?row.a<=0:row.a>=0)||total>Math.abs(row.a)||l.status!=="confirmed"){
       warnings.push("link_requires_review:"+l.id);balance=null;continue;
     }
@@ -132,7 +133,7 @@ function project(data,state={entities:[],links:[]},options={}){
         else if((settled.get(o.id)||0)<(amount??Infinity)){amount=null;warnings.push("payment_date_unknown:"+o.id);}
       }else if(p.paymentMethod==="unknown"){amount=null;warnings.push("payment_date_unknown:"+o.id);}
       const share=shared.get(e.id);
-      if(share&&p.paymentMethod==="card"){warnings.push("shared_card_requires_review:"+o.id);amount=null;}
+      if(share&&p.paymentMethod==="card"&&share.payload.payerId!==share.payload.selfId){warnings.push("shared_card_requires_review:"+o.id);amount=null;}
       if(share&&amount!==null){
         const q=share.payload, parts=splitAmount(amount,q.participants), personal=parts[q.selfId], paidBySelf=q.payerId===q.selfId;
         const refund=paidBySelf?amount-personal:0;
@@ -206,8 +207,8 @@ function project(data,state={entities:[],links:[]},options={}){
   }
   const suggestions=[];
   for(const event of events.filter(e=>e.provenance==="user"&&e.amount>0&&entities.some(x=>x.id===e.sourceRefs[0]&&["income","commitment"].includes(x.kind)))){
-    const candidates=current.all.filter(row=>row.status==="confirmado"&&!row.card&&!row.ownTransfer&&!row.ownTransferReview&&!["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)&&row.date<=data.today&&
-      (event.direction==="in"?row.a>0:row.a<0)&&Math.abs(row.a)-(used.get(row.id)||0)>0&&Math.abs(row.a)-(used.get(row.id)||0)<=event.amount&&Math.abs(Date.parse(row.date)-Date.parse(event.nominalDate))<=3*86400000);
+    const candidates=current.all.filter(row=>row.status==="confirmado"&&(!row.card||(event.direction==="out"&&entities.some(e=>e.id===event.sourceRefs[0]&&e.payload.paymentMethod==="card"&&e.payload.cardRef===row.account)&&!row.part&&row.billId&&(data.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===row.account&&a.bills?.some(b=>b.id===row.billId&&Number.isSafeInteger(b.remaining)&&b.remaining>=0))))&&!row.ownTransfer&&!row.ownTransferReview&&!["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)&&row.date<=data.today&&
+      (event.direction==="in"?row.a>0:row.a<0)&&Math.abs(row.a)-(used.get(row.id)||0)>0&&Math.abs(row.a)-(used.get(row.id)||0)<=event.amount&&Math.abs(Date.parse(row.date)-Date.parse(row.card?event.id.slice(-10):event.nominalDate))<=3*86400000);
     if(candidates.length)suggestions.push({occurrenceId:event.id.replace(/:refund$/,""),entityId:event.sourceRefs[0],role:event.id.endsWith(":refund")?"refund":event.direction==="in"?"income":"payment",amount:event.amount,candidates:candidates.map(x=>x.id),candidateAmounts:Object.fromEntries(candidates.map(x=>[x.id,Math.abs(x.a)-(used.get(x.id)||0)])),ambiguous:candidates.length!==1||Math.abs(candidates[0].a)-(used.get(candidates[0].id)||0)!==event.amount});
   }
   for(const suggestion of suggestions)if(suggestions.some(other=>other!==suggestion&&other.candidates.some(id=>suggestion.candidates.includes(id))))suggestion.ambiguous=true;

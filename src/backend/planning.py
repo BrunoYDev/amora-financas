@@ -285,7 +285,9 @@ def link_action(db,p,bank_state,web):
         require(raw is not None and raw[1]=="pluggy")
         tx=json.loads(raw[0]); require(tx.get("status")=="confirmado")
         if tx.get("card"):
-            require(role=="payment" and payload.get("paymentMethod")=="card" and payload.get("cardRef")==tx.get("account") and not tx.get("part") and not share)
+            require(role=="payment" and payload.get("paymentMethod")=="card" and payload.get("cardRef")==tx.get("account") and not tx.get("part") and (not share or share["payerId"]==share["selfId"]))
+            cards=bank_state()["s"].get("bankSnapshot",{}).get("accounts",[])
+            require(bool(tx.get("billId")) and any(a.get("card") and a.get("name")==tx.get("account") and any(b.get("id")==tx["billId"] and type(b.get("remaining")) is int and b["remaining"]>=0 for b in a.get("bills",[])) for a in cards))
         elif role=="payment": require(payload.get("paymentMethod")!="card")
         classified=classify(bank_state,web,movement)["row"]
         require(classified is not None and not classified["ownTransfer"] and not classified["ownTransferReview"])
