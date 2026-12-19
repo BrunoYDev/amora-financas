@@ -248,7 +248,22 @@ function project(data,state={entities:[],links:[]},options={}){
   for(const event of events.filter(e=>e.provenance==="user"&&e.amount>0&&entities.some(x=>x.id===e.sourceRefs[0]&&["income","commitment"].includes(x.kind)))){
     const candidates=current.all.filter(row=>row.status==="confirmado"&&(!row.card||(event.direction==="out"&&entities.some(e=>e.id===event.sourceRefs[0]&&e.payload.paymentMethod==="card"&&e.payload.cardRef===row.account)&&!row.cancelledInstallment&&!row.cancelReview&&!row.supersededBy&&row.billId&&(data.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===row.account&&a.bills?.some(b=>b.id===row.billId&&Number.isSafeInteger(b.remaining)&&b.remaining>=0))))&&!row.ownTransfer&&!row.ownTransferReview&&!["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)&&row.date<=data.today&&
       (event.direction==="in"?row.a>0:row.a<0)&&Math.abs(row.a)-(used.get(row.id)||0)>0&&Math.abs(row.a)-(used.get(row.id)||0)<=event.amount&&Math.abs(Date.parse(row.date)-Date.parse(row.card?event.id.slice(-10):event.nominalDate))<=3*86400000);
-    if(candidates.length)suggestions.push({occurrenceId:event.id.replace(/:refund$/,""),entityId:event.sourceRefs[0],role:event.id.endsWith(":refund")?"refund":event.direction==="in"?"income":"payment",amount:event.amount,candidates:candidates.map(x=>x.id),candidateAmounts:Object.fromEntries(candidates.map(x=>[x.id,Math.abs(x.a)-(used.get(x.id)||0)])),ambiguous:candidates.length!==1||Math.abs(candidates[0].a)-(used.get(candidates[0].id)||0)!==event.amount});
+    const candidateGroups={};
+    const target=entities.find(e=>e.id===event.sourceRefs[0]);
+    if(event.direction==="out"&&target?.payload.paymentMethod==="card"&&!target.payload.recurrence){
+      for(const group of current.installmentGroups){
+        if(group.ambiguous||group.cancelReview||group.account!==target.payload.cardRef||group.totalCost!==event.amount||groupOwners.has(group.id))continue;
+        if(Math.abs(Date.parse(group.purchaseDate||group.firstRealDate)-Date.parse(event.id.slice(-10)))>3*86400000)continue;
+        if(group.items.some(it=>it.row&&used.has(it.row.id)))continue;
+        const anchor=group.items.find(it=>it.row?.status==="confirmado"&&it.billId&&
+          (data.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===it.account&&a.bills?.some(b=>b.id===it.billId&&Number.isSafeInteger(b.remaining)&&b.remaining>=0)));
+        if(!anchor)continue;
+        for(let i=candidates.length-1;i>=0;i--)if(current.installmentByRow.get(candidates[i].id)?.groupId===group.id)candidates.splice(i,1);
+        candidates.push(anchor.row);
+        candidateGroups[anchor.row.id]={label:group.person,total:group.totalCost,count:group.total};
+      }
+    }
+    if(candidates.length)suggestions.push({occurrenceId:event.id.replace(/:refund$/,""),entityId:event.sourceRefs[0],role:event.id.endsWith(":refund")?"refund":event.direction==="in"?"income":"payment",amount:event.amount,candidateGroups,candidates:candidates.map(x=>x.id),candidateAmounts:Object.fromEntries(candidates.map(x=>[x.id,Math.abs(x.a)-(used.get(x.id)||0)])),ambiguous:candidates.length!==1||Math.abs(candidates[0].a)-(used.get(candidates[0].id)||0)!==event.amount});
   }
   for(const suggestion of suggestions)if(suggestions.some(other=>other!==suggestion&&other.candidates.some(id=>suggestion.candidates.includes(id))))suggestion.ambiguous=true;
   const actions=[];

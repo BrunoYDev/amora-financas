@@ -128,3 +128,8 @@ const wholeGroup=project({...billedData,rows:[installmentPurchase]},{entities:[l
 assert.deepEqual(wholeGroup.periods.map(p=>p.obligations),[10000,10000,10000]);
 assert.equal(wholeGroup.periods[0].expectedInflows,18900);
 assert.ok(wholeGroup.assumptions.includes("installment_group_coverage:"+cardLink.occurrenceId));
+
+const groupCandidate=project({...billedData,rows:[installmentPurchase]},{entities:[{...largerCommitment,payload:{...largerCommitment.payload,dueDate:"2026-12-02"}}],links:[]},{horizon:3}).suggestions[0];
+assert.equal(groupCandidate.candidateGroups.purchase.total,30000);
+assert.equal(groupCandidate.candidateGroups.purchase.count,3);
+assert.equal(groupCandidate.candidateAmounts.purchase,10000);

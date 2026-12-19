@@ -102,3 +102,6 @@ Uma parcela integral conciliada ancora a cobertura derivada das ocorrências men
 
 ## Compromisso único parcelado
 Reutiliza grupo existente a partir de parcela integral vinculada. Se grupo único e total coincide com compromisso, todas as parcelas têm cobertura comprovável na projeção de faturas ou fatura liquidada, sem conflitos de vínculos, não duplica compromisso integral. Reembolso segue regra do compromisso único. Não altera movimentos nem cria vínculos fictícios. Teste de R$300 em 3x aprovado. Ainda revisar compromissos de meses anteriores, grupos ambíguos e seleção direta de grupo na UI. Cache 38.
+
+## Sugestão de compra parcelada existente
+Conciliação de compromisso único sugere grupo identificado pelo motor quando cartão, total e data da compra (janela de três dias) correspondem, sem ambiguidade interna ou vínculos concorrentes. Interface mostra total e número de parcelas, confirma apenas a parcela âncora real; não exige redigitar valores. Não cria compromisso diretamente a partir de compra, nem resolve compras antigas neste incremento. Cache 39.
