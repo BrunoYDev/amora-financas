@@ -48,3 +48,13 @@ const scenarioState={entities:[{...expense,revision:1},income,scenario],links:[]
 assert.equal(project(data,scenarioState,{scenarioId:"scenario"}).periods[0].obligations,10000);
 assert.equal(project(data,scenarioState,{horizon:1}).periods[0].obligations,80000);
 console.log("Reconciliation and scenario foundation OK");
+const refundRow={...received,id:"refund-bank",a:50400,kind:"Pix",date:"2026-12-01"};
+const refundLink={...linked,id:"refund-link",entityId:"expense",occurrenceId:"expense:2026-12-05",movementId:refundRow.id,amount:50400,role:"refund"};
+const refunded=project({...data,rows:[refundRow]}, {...sharedState,links:[refundLink]}, {horizon:1});
+assert.equal(refunded.periods[0].expectedInflows,100000);
+assert.equal(refunded.periods[0].confirmedFlows[0].direction,"in");
+const candidate={...received,date:"2026-12-01"};
+const near={...income,payload:{...income.payload,expectedDate:"2026-12-02"}};
+assert.equal(project({...data,rows:[candidate]},{entities:[near],links:[]},{horizon:1}).suggestions[0].ambiguous,false);
+assert.equal(project({...data,rows:[candidate,{...candidate,id:"second"}]},{entities:[near],links:[]},{horizon:1}).suggestions[0].ambiguous,true);
+console.log("Refund and candidate review OK");

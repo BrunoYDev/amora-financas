@@ -1,6 +1,7 @@
 """Local planning persistence. Bank movements remain read-only."""
 import json
 import uuid
+import hashlib
 from datetime import date, datetime, timezone
 
 LIMIT = 10**13
@@ -20,6 +21,11 @@ def migrate(db):
             id TEXT PRIMARY KEY, entity_id TEXT NOT NULL REFERENCES planning_entity(id),
             occurrence_id TEXT NOT NULL, movement_id TEXT NOT NULL REFERENCES movement(id),
             amount INTEGER NOT NULL CHECK(amount>0), role TEXT NOT NULL, status TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS planning_link_evidence(
+            id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS planning_link_history(
+            seq INTEGER PRIMARY KEY, link_id TEXT NOT NULL, operation TEXT NOT NULL,
+            payload TEXT NOT NULL, created_at TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS planning_link_entity ON planning_link(entity_id)")
         db.execute("CREATE INDEX IF NOT EXISTS planning_link_movement ON planning_link(movement_id)")
 
@@ -123,16 +129,32 @@ def validate(kind,p):
 def entity(row):
     return dict(id=row[0],kind=row[1],revision=row[2],payload=json.loads(row[3]),archived=bool(row[4]))
 
+def fingerprint(tx):
+    fields=("a","date","status","kind","card","account","accountId","operation","cat","name","contact")
+    return hashlib.sha256(json.dumps([tx.get(k) for k in fields],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
 def state(db):
     return dict(schemaVersion=1,entities=[entity(r) for r in db.execute(
         "SELECT id,kind,revision,payload,archived FROM planning_entity ORDER BY id")],
-        links=[dict(zip(("id","entityId","occurrenceId","movementId","amount","role","status"),r))
-               for r in db.execute("SELECT id,entity_id,occurrence_id,movement_id,amount,role,status FROM planning_link ORDER BY id")])
+        links=read_links(db))
+
+def read_links(db):
+    result=[]
+    for r in db.execute("SELECT id,entity_id,occurrence_id,movement_id,amount,role,status FROM planning_link ORDER BY id"):
+        link=dict(zip(("id","entityId","occurrenceId","movementId","amount","role","status"),r))
+        evidence=db.execute("SELECT fingerprint FROM planning_link_evidence WHERE id=?",(link["id"],)).fetchone()
+        raw=db.execute("SELECT raw FROM movement WHERE id=?",(link["movementId"],)).fetchone()
+        if not evidence or not raw or evidence[0]!=fingerprint(json.loads(raw[0])):
+            link["status"]="review"
+        result.append(link)
+    return result
 
 def action(db,p):
     op=p["op"]
     if op=="planningState":
         fields(p,("op",)); return state(db)
+    if op=="planningApplyScenario":
+        return apply_scenario(db,p)
     if op in ("planningLink","planningUnlink"):
         return link_action(db,p)
     if op not in ("planningSave","planningArchive"):
@@ -171,6 +193,8 @@ def action(db,p):
     if actual!=expected:
         return dict(conflict=True,current=previous)
     require(not previous or not previous["archived"])
+    if previous and op=="planningSave" and previous["payload"]!=payload:
+        require(not db.execute("SELECT 1 FROM planning_link WHERE entity_id=?",(key,)).fetchone())
     revision=actual+1
     raw=json.dumps(payload,ensure_ascii=False,sort_keys=True,allow_nan=False)
     if previous:
@@ -191,13 +215,18 @@ def link_action(db,p):
     e=entity(row); require(not e["archived"] and e["kind"] in ("income","commitment"))
     if e["revision"]!=expected: return dict(conflict=True,current=e)
     if op=="planningUnlink":
-        require(db.execute("DELETE FROM planning_link WHERE id=? AND entity_id=?",(key,ref)).rowcount==1)
+        prior=next((x for x in read_links(db) if x["id"]==key and x["entityId"]==ref),None)
+        require(prior is not None)
+        db.execute("DELETE FROM planning_link WHERE id=?",(key,))
+        db.execute("DELETE FROM planning_link_evidence WHERE id=?",(key,))
+        audit=prior
     else:
         amount=integer(p["amount"],1); role=p["role"]
-        require(role==("income" if e["kind"]=="income" else "payment"))
+        require(role in (("income",) if e["kind"]=="income" else ("payment","refund")))
         occurrence=p["occurrenceId"]; require(isinstance(occurrence,str) and occurrence.startswith(ref+":"))
         d=occurrence[len(ref)+1:]; day(d)
-        require(not any(x["kind"]=="sharedExpense" and not x["archived"] and x["payload"]["commitmentRef"]==ref for x in state(db)["entities"]))
+        share=next((x["payload"] for x in state(db)["entities"] if x["kind"]=="sharedExpense" and not x["archived"] and x["payload"]["commitmentRef"]==ref),None)
+        require(role!="refund" or (share and share["payerId"]==share["selfId"]))
         payload=e["payload"]; single=payload.get("expectedDate") or payload.get("dueDate")
         if single: require(d==single)
         else:
@@ -211,13 +240,55 @@ def link_action(db,p):
         raw=db.execute("SELECT raw,source FROM movement WHERE id=?",(movement,)).fetchone()
         require(raw is not None and raw[1]=="pluggy")
         tx=json.loads(raw[0]); require(tx.get("status")=="confirmado" and not tx.get("card"))
-        value=tx.get("a"); require(type(value) is int and (value>0 if role=="income" else value<0))
-        require(tx.get("kind") not in ("Fatura","Estorno","Transferência"))
+        value=tx.get("a"); require(type(value) is int and (value>0 if role in ("income","refund") else value<0))
+        require(tx.get("kind") not in ("Fatura","Estorno","Transferência","Interna","Resgate","Revisar"))
+        # Raw transfer classifications are not sufficient to prove external ownership.
+        # Explicit own-account hints are rejected here; full pairing is rechecked in JS.
+        require(not tx.get("ownTransfer") and not tx.get("ownTransferReview"))
+        require(str(tx.get("cat","")).lower() not in ("transferência entre contas","transferências entre contas","transferência própria"))
         used=db.execute("SELECT coalesce(sum(amount),0) FROM planning_link WHERE movement_id=?",(movement,)).fetchone()[0]
-        allocated=db.execute("SELECT coalesce(sum(amount),0) FROM planning_link WHERE occurrence_id=?",(occurrence,)).fetchone()[0]
-        require(used+amount<=abs(value) and allocated+amount<=payload["amountRange"]["max"])
+        allocated=db.execute("SELECT coalesce(sum(amount),0) FROM planning_link WHERE occurrence_id=? AND role=?",(occurrence,role)).fetchone()[0]
+        maximum=payload["amountRange"]["max"]
+        if share:
+            parts=[]
+            for person in share["participants"]:
+                quotient,remainder=divmod(maximum*person["weightBps"],10000)
+                parts.append([person["id"],quotient,remainder])
+            parts.sort(key=lambda x:(-x[2],x[0]))
+            for part in parts[:maximum-sum(x[1] for x in parts)]: part[1]+=1
+            personal=next(x[1] for x in parts if x[0]==share["selfId"])
+            if role=="refund": maximum-=personal
+            elif share["payerId"]!=share["selfId"]: maximum=personal
+        require(used+amount<=abs(value) and allocated+amount<=maximum)
         db.execute("INSERT INTO planning_link VALUES(?,?,?,?,?,?,?)",(key,ref,occurrence,movement,amount,role,"confirmed"))
+        db.execute("INSERT INTO planning_link_evidence VALUES(?,?)",(key,fingerprint(tx)))
+        audit=p
+    db.execute("INSERT INTO planning_link_history(link_id,operation,payload,created_at) VALUES(?,?,?,?)",(key,op,json.dumps(audit,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
     e["revision"]+=1
     db.execute("UPDATE planning_entity SET revision=? WHERE id=?",(e["revision"],ref))
     db.execute("INSERT INTO planning_revision VALUES(?,?,?,?)",(ref,e["revision"],json.dumps(e,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
     return dict(entity=e)
+
+def apply_scenario(db,p):
+    fields(p,("op","id","expectedRevision","confirm"))
+    require(p["confirm"] is True)
+    key=ident(p["id"]); expected=integer(p["expectedRevision"],1,2**31-2)
+    db.execute("BEGIN IMMEDIATE")
+    entities={e["id"]:e for e in state(db)["entities"] if not e["archived"]}
+    scenario=entities.get(key)
+    require(scenario is not None and scenario["kind"]=="scenario")
+    if scenario["revision"]!=expected: return dict(conflict=True,current=scenario)
+    q=scenario["payload"]
+    for ref,rev in q["baseRevisionRefs"].items():
+        if ref not in entities or entities[ref]["revision"]!=rev: return dict(conflict=True,current=entities.get(ref))
+    changed=[]
+    for override in q["overrides"]:
+        e=entities[override["targetRef"]]
+        e["payload"]["amountRange"]=override["value"]
+        validate(e["kind"],e["payload"])
+        require(not db.execute("SELECT 1 FROM planning_link WHERE entity_id=?",(e["id"],)).fetchone())
+        e["revision"]+=1
+        db.execute("UPDATE planning_entity SET revision=?,payload=? WHERE id=?",(e["revision"],json.dumps(e["payload"],ensure_ascii=False),e["id"]))
+        db.execute("INSERT INTO planning_revision VALUES(?,?,?,?)",(e["id"],e["revision"],json.dumps(e,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
+        changed.append(e)
+    return dict(entities=changed)
