@@ -2148,7 +2148,7 @@ async function loadAdvanced(){
       '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
       helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["Possível falta","Valor necessário para evitar saldo negativo durante o mês, considerando saldo acumulado, receitas e pagamentos por data. Salário automático estimado pela data habitual identificada no histórico; pagamentos no mesmo dia entram primeiro. Não é necessariamente o déficit final."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
       (result.warnings.length?'<p>Dados a conferir</p>':"")+
-      btn("Divisão de despesas",()=>{advancedSection="details";showAdvancedSection();scrollTo(0,0);})+advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
+      (result.salary?'<article class="plan-piece"><strong>Salário identificado</strong>'+row("Valor previsto",money(result.salary.wage))+row("Dia habitual",String(result.salary.day))+row("Origem",result.salary.explicit?"Salário bancário":"Pix recorrente · estimativa")+row("Histórico",E(result.salary.dates.map(isoDateBR).join(" · ")))+'</article>':'<p>Salário ainda não identificado com segurança no histórico.</p>')+btn("Divisão de despesas",()=>{advancedSection="details";showAdvancedSection();scrollTo(0,0);})+advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
       '</section><section data-advanced-section="entries"><h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+(e.payload.purchaseRef?"":btn("Editar",()=>advancedForm(e.kind,e)))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
       '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+btn("Usar compra parcelada",()=>importPurchase(state))+'</div></section><section data-advanced-section="details">'+advancedExtras(state,result)+'</section>';
     showAdvancedSection();
@@ -2262,7 +2262,7 @@ function sharedForm(expenses,e){
   modal("Dividir despesa",sel("target","Compromisso",expenses.map(x=>[x.id,x.payload.label]),p.commitmentRef)+
     field("other","Outra pessoa",other?.label||"","required maxlength=120")+
     sel("splitMode","Divisão",[["custom","Personalizada"],["equal","Igual"],["proportional","Proporcional à renda"]],p.mode||"custom")+
-    '<div id="split-custom">'+field("weight","Sua parte (%)",self?String(self.weightBps/100):"50","inputmode=decimal")+'</div>'+
+    '<div id="split-custom">'+'<label>Sua parte (%)<input name="weight" type="range" min="0" max="100" step="0.01" value="'+(self?self.weightBps/100:50)+'"></label><div id="split-preview"></div>'+'</div>'+
     '<div id="split-income" hidden>'+(salary!==null?row("Salário identificado",money(salary)):p.incomeBasis?.source==="bank"?row("Última referência salarial",money(p.incomeBasis.self)):num("selfIncome","Renda estimada (opcional)",p.incomeBasis?.self))+num("otherIncome","Renda da outra pessoa",p.incomeBasis?.other)+'</div>'+
     sel("payer","Quem paga?",[["self","Eu"],["other","Outra pessoa"]],p.payerId===other?.id?"other":"self")+
     field("delay","Dias até o reembolso (opcional)",p.refundDelayDays??"","type=number min=0 max=365"),
@@ -2287,6 +2287,9 @@ function sharedForm(expenses,e){
     }catch(err){alert(err.message);}});
   const mode=dlg.querySelector('[name="splitMode"]');
   const toggle=()=>{dlg.querySelector("#split-custom").hidden=mode.value!=="custom";dlg.querySelector("#split-income").hidden=mode.value!=="proportional";};
+  const slider=dlg.querySelector('[name="weight"]'), target=dlg.querySelector('[name="target"]');
+  const preview=()=>{const amount=expenses.find(x=>x.id===target.value)?.payload.amountRange.typical??0,w=Math.round(Number(slider.value)*100),part=Math.round(amount*w/10000);dlg.querySelector("#split-preview").innerHTML=row("Sua parte · "+slider.value+"%",money(part))+row("Outra pessoa · "+(100-Number(slider.value)).toFixed(2)+"%",money(amount-part));};
+  slider.oninput=preview;target.onchange=preview;preview();
   mode.onchange=toggle;toggle();
 }
 function allocationForm(incomes,expenses,e){

@@ -41,13 +41,28 @@ function incomeWeight(a,b){
   const total=BigInt(a)+BigInt(b);
   return Number((BigInt(a)*10000n+total/2n)/total);
 }
-function salaryBasis(data){
-  const month=data.today.slice(0,7), all=model(data,month).all;
-  const wages=[1,2,3].map(i=>all.filter(x=>x.kind==="Salário"&&x.status==="confirmado"&&!x.ownTransfer&&!x.ownTransferReview&&x.date.startsWith(shift(month,-i))).reduce((n,x)=>checked(n+x.income),0));
-  // Two consecutive completed months must agree; an isolated bonus or change is not enough.
-  const [a,b]=wages;
-  return a>0&&b>0&&Math.max(a,b)<=Math.min(a,b)*1.10?Math.min(a,b):null;
+function salaryPattern(all,today){
+  const month=today.slice(0,7), rows=all.filter(x=>x.status==="confirmado"&&!x.ownTransfer&&!x.ownTransferReview&&!x.review&&x.income>0&&x.date<=today);
+  const candidates=[];
+  for(const a of rows){
+    const explicit=a.kind==="Salário", origin=a.contact||a.name;
+    if(!explicit&&(!origin||a.kind!=="Pix"))continue;
+    const age=[0,1,2].find(i=>a.date.startsWith(shift(month,-i)));
+    if(age===undefined)continue;
+    const matches=[a];
+    for(let i=age+1;i<=age+3;i++){
+      const found=rows.filter(b=>b.date.startsWith(shift(month,-i))&&(explicit?b.kind==="Salário":b.kind==="Pix"&&(b.contact||b.name)===origin)&&Math.abs(Number(a.date.slice(-2))-Number(b.date.slice(-2)))<=3&&Math.max(a.income,b.income)<=Math.min(a.income,b.income)*1.10);
+      if(found.length!==1)break;
+      matches.push(found[0]);
+    }
+    if(matches.length>=(explicit?2:3))candidates.push({day:Number(a.date.slice(-2)),wage:Math.min(...matches.map(x=>x.income)),explicit,age,refs:matches.map(x=>x.id),dates:matches.map(x=>x.date)});
+  }
+  candidates.sort((a,b)=>Number(b.explicit)-Number(a.explicit)||a.age-b.age||b.refs.length-a.refs.length||b.wage-a.wage);
+  const best=candidates[0];
+  if(best&&!best.explicit&&candidates.some(x=>!x.explicit&&x.age===best.age&&!x.refs.some(id=>best.refs.includes(id))))return null;
+  return best||null;
 }
+function salaryBasis(data){return salaryPattern(model(data,data.today.slice(0,7)).all,data.today)?.wage??null;}
 function splitSuggestion(data,p){
   if(p.mode!=="proportional"||p.incomeBasis?.source!=="bank")return null;
   const salary=salaryBasis(data);
@@ -217,15 +232,7 @@ function project(data,state={entities:[],links:[]},options={}){
     if(c.date.length===7)assumptions.push("card_due_day_unknown:"+c.account);
     add("card:"+i,date,c.cost,"out",c.estimated?"estimate":"bank",[c.account],c.estimated?"expected":"known",c.name+" · "+c.account);
   }
-  const salaryRows=current.all.filter(x=>x.kind==="Salário"&&x.status==="confirmado"&&!x.ownTransfer&&!x.ownTransferReview&&x.income>0);
-  const salarySamples=[0,1,2,3].map(i=>salaryRows.filter(x=>x.date.startsWith(shift(month,-i))));
-  const pairs=[];
-  for(let i=0;i<salarySamples.length-1;i++)for(const a of salarySamples[i])for(const b of salarySamples[i+1]){
-    const day=Number(a.date.slice(-2)),other=Number(b.date.slice(-2));
-    if(day===other&&Math.max(a.income,b.income)<=Math.min(a.income,b.income)*1.10)
-      pairs.push({day,wage:Math.min(a.income,b.income),i});
-  }
-  const pattern=pairs.sort((a,b)=>a.i-b.i||a.day-b.day||b.wage-a.wage)[0];
+  const pattern=salaryPattern(current.all,data.today);
   for(let i=0;i<horizon;i++){
     const key=shift(month,i), view=i?model(data,key,current.all):current;
     for(const x of view.open){
@@ -236,8 +243,8 @@ function project(data,state={entities:[],links:[]},options={}){
       add("pending:"+x.id,x.date,-x.a,"out","bank",[x.id],"expected",x.person||x.name);
     if(view.left)add("goal:"+key,civil(key,31),view.left,"out","user",[],"expected","Reserva para metas");
     const explicit=entities.some(e=>e.kind==="income"&&e.payload.category==="salary"&&occurrences(e,key+"-01",shift(key,1)+"-01").length);
-    if(i&&pattern&&!explicit){
-      add("salary:"+key,civil(key,pattern.day),pattern.wage,"in","estimate",[],"expected","Salário estimado (dia "+pattern.day+" pelo histórico)");
+    if(pattern&&!explicit&&(i||civil(key,pattern.day)>data.today&&!pattern.dates.some(d=>d.startsWith(key)))){
+      add("salary:"+key,civil(key,pattern.day),pattern.wage,"in","estimate",pattern.refs,"expected","Salário estimado (dia "+pattern.day+" pelo histórico)");
       assumptions.push("salary_historical_day:"+key);
     }
   }
@@ -316,7 +323,7 @@ function project(data,state={entities:[],links:[]},options={}){
   if(periods.some(p=>p.minimumCash===null))actions.push({kind:"unknown_cash",amount:null,sourceRefs:[]});
   for(const a of allocations)if(a.shortfall>0)actions.push({kind:"allocation_shortfall",amount:a.shortfall,sourceRefs:[a.sourceRef,a.targetRef]});
   for(const s of suggestions)actions.push({kind:"review_match",amount:s.amount,sourceRefs:[s.entityId]});
-  return {asof,horizon,warnings,assumptions,periods,splits,allocations,suggestions,actions};
+  return {salary:pattern,asof,horizon,warnings,assumptions,periods,splits,allocations,suggestions,actions};
 }
 const api={occurrences,project,splitAmount,incomeWeight,salaryBasis,splitSuggestion};
 if(typeof module!=="undefined")module.exports=api;else root.AmoraPlanning=api;
