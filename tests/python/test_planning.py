@@ -90,6 +90,8 @@ class Planning(unittest.TestCase):
             link=dict(op="planningLink",id=str(uuid.uuid4()),entityId=key,expectedRevision=2,occurrenceId=key+":2027-01-01",movementId="bank",amount=200,role="income")
             app.action(link)
             self.assertEqual(app.action(dict(op="planningState"))["links"][0]["status"],"confirmed")
+            app.save([dict(row,name="Descrição atualizada")],"pluggy"); app.db.commit()
+            self.assertEqual(app.action(dict(op="planningState"))["links"][0]["status"],"confirmed")
             app.save([dict(row,a=201)],"pluggy"); app.db.commit()
             self.assertEqual(app.action(dict(op="planningState"))["links"][0]["status"],"review")
             app.db.close()
@@ -159,3 +161,10 @@ class Planning(unittest.TestCase):
                     app.action(dict(req,id=str(uuid.uuid4()),linkId=str(uuid.uuid4())))
                 self.assertEqual(len(app.action(dict(op="planningState"))["entities"]),1)
             finally: app.db.close()
+
+    def test_reconciliation_fingerprint(self):
+        import planning
+        row=dict(a=-100,card=True,billId="b",part="1/3",name="Loja")
+        self.assertEqual(planning.fingerprint(row),planning.fingerprint(dict(row,name="Loja atualizada")))
+        for key,value in (("billId","c"),("part","2/3"),("a",-101),("status","pendente")):
+            self.assertNotEqual(planning.fingerprint(row),planning.fingerprint(dict(row,**{key:value})))

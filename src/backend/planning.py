@@ -137,9 +137,10 @@ def validate(kind,p):
 def entity(row):
     return dict(id=row[0],kind=row[1],revision=row[2],payload=json.loads(row[3]),archived=bool(row[4]))
 
-def fingerprint(tx):
-    fields=("a","date","status","kind","card","account","accountId","operation","cat","name","contact")
-    return hashlib.sha256(json.dumps([tx.get(k) for k in fields],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+def fingerprint(tx, legacy=False):
+    fields=("a","date","status","kind","card","account","accountId","operation","cat","name","contact") if legacy else ("a","date","status","kind","card","account","accountId","operation","cat","billId","part","purchaseDate","totalAmount","accountSubtype")
+    digest=hashlib.sha256(json.dumps([tx.get(k) for k in fields],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    return digest if legacy else "v2:"+digest
 
 def state(db):
     return dict(schemaVersion=1,entities=[entity(r) for r in db.execute(
@@ -152,7 +153,7 @@ def read_links(db):
         link=dict(zip(("id","entityId","occurrenceId","movementId","amount","role","status"),r))
         evidence=db.execute("SELECT fingerprint FROM planning_link_evidence WHERE id=?",(link["id"],)).fetchone()
         raw=db.execute("SELECT raw FROM movement WHERE id=?",(link["movementId"],)).fetchone()
-        if not evidence or not raw or evidence[0]!=fingerprint(json.loads(raw[0])):
+        if not evidence or not raw or evidence[0]!=fingerprint(json.loads(raw[0]),legacy=not evidence[0].startswith("v2:")):
             link["status"]="review"
         result.append(link)
     return result

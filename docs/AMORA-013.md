@@ -117,3 +117,6 @@ Novo método externalCard representa obrigação pessoal externa, sem criar cont
 
 ## Pagamentos e reembolsos fracionados
 Reutiliza limites cumulativos existentes por movimento e ocorrência. Sugestões permitem parte de movimento maior, limitada ao saldo da ocorrência; confirmação mostra valor original e parte conciliada. Não altera valor bancário. Testes de dois Pix quitando compromisso, dois reembolsos e sugestão parcial aprovados. Sugestões ainda restritas à janela de três dias; histórico e seleção fora da janela pendentes. Cache 43.
+
+## Revalidação de vínculos após sincronização
+Fingerprint v2 inclui valor, data, estado, classificação, conta, fatura, parcela e dados de compra; alterações de descrição/nome não invalidam vínculo. Evidências antigas mantêm algoritmo original para compatibilidade. Interface reflete também alertas do motor (transferência própria, cancelamento e fatura ausente). Revalidação ocorre ao consultar planejamento atualizado, sem chamada Pluggy extra. Testes 29 Python, motor e Chromium aprovados. Faturas históricas ausentes continuam em revisão conservadora; não há migração automática de evidências v1 nem notificação proativa. Cache 44.
