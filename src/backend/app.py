@@ -10,7 +10,7 @@ from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = Path(__file__).resolve().parent
-WEB = ROOT.parent / "frontend"
+WEB = (ROOT.parent / "frontend") if (ROOT.parent / "frontend" / "index.html").exists() else ROOT
 TZ = ZoneInfo("America/Sao_Paulo")
 
 
@@ -145,15 +145,83 @@ def is_demo():
     return home.name == "demo" or (home.name == "private" and home.parent.name == "demo")
 
 
+def validate_split(v):
+    if not isinstance(v, dict):
+        raise ValueError()
+    allowed = {"mode", "selfBps", "otherLabel", "otherIncome", "selfIncomeEstimate", "payer", "overrides", "extraItems"}
+    if not set(v) <= allowed:
+        raise ValueError()
+    if v.get("mode") not in ("equal", "proportional", "custom"):
+        raise ValueError()
+    bps = v.get("selfBps")
+    if type(bps) is not int or not 0 <= bps <= 10000:
+        raise ValueError()
+    label = v.get("otherLabel", "Outra pessoa")
+    if not isinstance(label, str) or len(label) > 60 or not 1 <= len(label.strip()) <= 60:
+        raise ValueError()
+    for field in ("otherIncome", "selfIncomeEstimate"):
+        amt = v.get(field)
+        if amt is not None and (type(amt) is not int or not 0 <= amt <= 10**13):
+            raise ValueError()
+    if v.get("payer", "self") not in ("self", "other", "already_partial"):
+        raise ValueError()
+    overrides = v.get("overrides", {})
+    if not isinstance(overrides, dict) or len(overrides) > 80:
+        raise ValueError()
+    for key, item in overrides.items():
+        if not isinstance(key, str) or not 1 <= len(key) <= 120 or not key.startswith(("cat:", "deb:", "extra:")) or not isinstance(item, dict):
+            raise ValueError()
+        if not set(item) <= {"included", "mode", "payer", "selfBps", "fullAmount"}:
+            raise ValueError()
+        if "included" in item and type(item["included"]) is not bool:
+            raise ValueError()
+        if "mode" in item and item["mode"] not in ("full", "already_partial"):
+            raise ValueError()
+        if "payer" in item and item["payer"] not in ("self", "other", "already_partial"):
+            raise ValueError()
+        if "selfBps" in item and item["selfBps"] is not None and (type(item["selfBps"]) is not int or not 0 <= item["selfBps"] <= 10000):
+            raise ValueError()
+        if "fullAmount" in item and item["fullAmount"] is not None and (type(item["fullAmount"]) is not int or not 0 <= item["fullAmount"] <= 10**13):
+            raise ValueError()
+    extra = v.get("extraItems", [])
+    if not isinstance(extra, list) or len(extra) > 30:
+        raise ValueError()
+    seen_ids = set()
+    for item in extra:
+        if not isinstance(item, dict) or not set(item) <= {"id", "label", "amount", "mode", "payer", "selfBps", "fullAmount"}:
+            raise ValueError()
+        if not isinstance(item.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", item["id"]) or item["id"] in seen_ids:
+            raise ValueError()
+        seen_ids.add(item["id"])
+        if not isinstance(item.get("label"), str) or len(item["label"]) > 80 or not 1 <= len(item["label"].strip()) <= 80:
+            raise ValueError()
+        if type(item.get("amount")) is not int or not 1 <= item["amount"] <= 10**13:
+            raise ValueError()
+        if item.get("mode", "full") not in ("full", "already_partial"):
+            raise ValueError()
+        if item.get("payer", "self") not in ("self", "other", "already_partial"):
+            raise ValueError()
+        if "selfBps" in item and item["selfBps"] is not None and (type(item["selfBps"]) is not int or not 0 <= item["selfBps"] <= 10000):
+            raise ValueError()
+        if "fullAmount" in item and item["fullAmount"] is not None and (type(item["fullAmount"]) is not int or not 0 <= item["fullAmount"] <= 10**13):
+            raise ValueError()
+
+
 def validate_choice(prefix,suffix,v):
-    if prefix not in ("fund","bucket"):
+    if prefix not in ("fund","bucket","split"):
         raise ValueError()
     if len(suffix)>200:
         raise ValueError()
+    if prefix=="split" and suffix!="house":
+        raise ValueError()
+    if prefix=="bucket" and not re.fullmatch("[a-f0-9]{24}",suffix):
+        raise ValueError()
     if v is None:
         return
-    if prefix=="bucket":
-        if not re.fullmatch("[a-f0-9]{24}",suffix) or not isinstance(v,str) or not 1<=len(v.strip())<=48:
+    if prefix=="split":
+        validate_split(v)
+    elif prefix=="bucket":
+        if not isinstance(v,str) or not 1<=len(v.strip())<=48:
             raise ValueError()
     elif prefix=="fund":
         if (not isinstance(v,dict) or set(v)!={"payment"}
@@ -165,7 +233,7 @@ def bank_state():
     sandbox = is_demo()
     source = "demo" if sandbox else "pluggy"
     config = {k:v for k,v in settings().items()
-              if k.split(":")[0] in {"fund","bucket","nickname","goal","override","limit","cap","plan","occ","sync","error","bankSnapshot","checked","attempt","delta"}
+              if k.split(":")[0] in {"fund","bucket","split","nickname","goal","override","limit","cap","plan","occ","sync","error","bankSnapshot","checked","attempt","delta"}
               or (sandbox and k.split(":")[0] in {"demo","edit","cash"})}
     return dict(allowDemo=sandbox, today=today(), pushKey=push_key, s=config,
         rows=[dict(display_row(json.loads(raw)),source=source)
@@ -199,9 +267,9 @@ def action(p):
         elif op == "set":
             for k,v in p["values"].items():
                 prefix,sep,suffix = k.partition(":")
-                if not sep or not suffix or prefix not in {"fund","bucket","nickname","goal","override","limit","cap","plan","occ"}:
+                if not sep or not suffix or prefix not in {"fund","bucket","split","nickname","goal","override","limit","cap","plan","occ"}:
                     raise ValueError("Somente planejamento e apelidos")
-                if prefix in ("fund","bucket"):
+                if prefix in ("fund","bucket","split"):
                     validate_choice(prefix,suffix,v)
                 if prefix=="nickname" and v is not None and (not isinstance(v,str) or len(v)>70):
                     raise ValueError()

@@ -1320,4 +1320,4 @@ function model({ s, rows, today }, m, prepared = null) {
   };
 }
 if (typeof module !== "undefined") module.exports = { model, sum, shift, budgetStatus, room, cardPayments, projectedCardDue };
-else globalThis.AmoraEngine = { model, shift, cardPayments, projectedCardDue, budgetStatus };
+else globalThis.AmoraEngine = { model, sum, shift, cardPayments, projectedCardDue, budgetStatus, room };

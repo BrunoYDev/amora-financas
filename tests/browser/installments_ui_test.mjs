@@ -637,9 +637,33 @@ try {
   assert.ok(await cdp.eval('document.querySelector("#advanced-content").textContent.includes("O que merece atenção")'));
   const report=await cdp.eval(`(()=>{let html="";const original=window.open;window.open=()=>({document:{open(){},write(s){html=s},close(){},getElementById(){return {}}}});try{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="Exportar relatório / PDF").click();return html;}finally{window.open=original;}})()`);
   assert.match(report,/Projeção mensal/);
+  assert.match(report,/Resumo executivo/);
   assert.match(report,/Cenário teste/);
   assert.match(report,/Divisão de despesas/);
   assert.doesNotMatch(report,/pluggy:b1:sal/);
+  // AMORA-014: Interactive simulator and household split UI on 360px + dark mode
+  await cdp.eval('document.querySelector(".advanced-nav button").click()');
+  await cdp.waitFor('document.querySelector("#advanced-sim-out")?.textContent.length>0');
+  await cdp.eval('document.querySelector(\'[data-sim-mode="frequent_expense"]\').click()');
+  await cdp.waitFor('document.querySelector("#advanced-sim-out")?.textContent.includes("Custo 2 meses")');
+  await cdp.eval('document.querySelector(\'[data-sim-mode="extra_income"]\').click()');
+  await cdp.waitFor('document.querySelector("#advanced-sim-out")?.textContent.includes("Reserva sugerida")');
+  await cdp.eval('document.querySelectorAll(".advanced-nav button")[2].click()');
+  await cdp.waitFor('document.querySelector("#house-split")!==null');
+  await cdp.eval('document.querySelector(\'[data-house-mode="custom"]\').click();const sl=document.querySelector("#house-bps-slider");sl.value="40";sl.dispatchEvent(new Event("input"));');
+  await cdp.waitFor('document.querySelector("#house-pct-label")?.textContent==="40,0%"');
+  await cdp.eval('document.querySelector("#house-save-btn").click()');
+  await cdp.waitFor('D.s["split:house"]?.mode==="custom" && D.s["split:house"]?.selfBps===4000');
+  for(const width of [360,384,412]){
+    await cdp.send("Emulation.setDeviceMetricsOverride",{width,height:820,deviceScaleFactor:1,mobile:true});
+    for(const tabIdx of [0,2]){
+      await cdp.eval('document.querySelectorAll(".advanced-nav button")['+tabIdx+'].click()');
+      for(const dark of [true,false]){
+        assert.ok(await cdp.eval('document.body.classList.toggle("dark",'+dark+');document.documentElement.scrollWidth<=innerWidth'));
+      }
+    }
+  }
+  await cdp.eval('document.body.classList.toggle("dark",false)');
   // Render the exact generated report and print an actual PDF via Chromium.
   await cdp.eval(`document.open();document.write(${JSON.stringify(report)});document.close();true`);
   const pdf=await cdp.send("Page.printToPDF",{printBackground:true,paperWidth:8.27,paperHeight:11.69});
@@ -651,7 +675,7 @@ try {
   assert.match(pdfText,/Cenário teste/);
   assert.doesNotMatch(pdfText,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-57/);
+  assert.match(swText, /amora-shell-58/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();

@@ -240,7 +240,7 @@ function saved(values) {
   const text=({plan:"Previsão adicionada",occ:"Previsão atualizada",
     nickname:value?"Apelido salvo":"Apelido removido",
     goal:"Meta salva",override:value?.pause?"Meta pausada":value?"Meta atualizada":"Meta retomada",
-    cap:"Orçamento atualizado",limit:"Orçamento salvo"})[kind]||"Alterações salvas";
+    cap:"Orçamento atualizado",limit:"Orçamento salvo",split:value?"Rateio salvo":"Rateio removido"})[kind]||"Alterações salvas";
   feedback(text);
   highlightSaved(kind,id,value);
 }
@@ -656,7 +656,8 @@ const labelsPT = {
   "Loans":"Empréstimos","Interest":"Juros","Taxes":"Impostos","Fees":"Tarifas","Bank fees":"Tarifas bancárias",
   "Bank transfer":"Transferência bancária","Bank transfers":"Transferências bancárias","Savings":"Poupança",
   "Credit card":"Cartão de crédito","Payment":"Pagamento","Payments":"Pagamentos","Utilities":"Serviços essenciais",
-  "Water":"Água","Electricity":"Energia elétrica","Subscriptions":"Assinaturas","Uncategorized":"Sem categoria",
+  "Water":"Água","Electricity":"Energia elétrica","Internet":"Internet","Subscriptions":"Assinaturas","Uncategorized":"Sem categoria",
+  "Pet supplies and vet":"Animais e veterinário","Proceeds interests and dividends":"Rendimentos e dividendos","Transfer - Internal":"Transferência interna",
   "Personal expenses":"Despesas pessoais","Books":"Livros","Public transportation":"Transporte público",
   "Electronics":"Eletrônicos","Hotels":"Hotéis","Parking":"Estacionamento","Beauty":"Beleza",
   "Donations":"Doações","Education and culture":"Educação e cultura","Maintenance":"Manutenção",
@@ -668,7 +669,7 @@ function catPT(k) {
   return foldedPT.get(String(k).trim().toLowerCase()) || k || "Outros";
 }
 function operationPT(k) {
-  return ({BOLETO:"Boleto",CARTAO:"Cartão",ESTORNO:"Estorno",OPERACOES_CREDITO_CONTRATADAS_CARTAO:"Operação de crédito no cartão",OUTROS:"Outros",PAGAMENTO:"Pagamento",PAGAMENTO_FATURA:"Pagamento de fatura",PIX:"Pix",TARIFA:"Tarifa",FOLHA_PAGAMENTO:"Folha de pagamento",TED:"TED",DOC:"DOC"})[k] || "";
+  return ({BOLETO:"Boleto",CARTAO:"Cartão",CONVENIO_ARRECADACAO:"Convênio / conta",ESTORNO:"Estorno",OPERACOES_CREDITO_CONTRATADAS_CARTAO:"Operação de crédito no cartão",OUTROS:"Outros",PAGAMENTO:"Pagamento",PAGAMENTO_FATURA:"Pagamento de fatura",PIX:"Pix",TARIFA:"Tarifa",FOLHA_PAGAMENTO:"Folha de pagamento",TED:"TED",DOC:"DOC"})[k] || "";
 }
 function categoryOptions(value) {
   const items=new Set([...M.all.map(x=>x.cat),...M.plans.map(x=>x.cat),...Object.keys(M.caps)]);
@@ -734,6 +735,7 @@ function home(){
     '<section class="routes">'+
     (card&&!showBalance?route("Cartões",art.card,"",position):"")+
     route("Quanto posso gastar?",art.wallet,"Débito e crédito",()=>{m=D.today.slice(0,7);go(6)})+
+    route("Planejamento financeiro",art.flow,"Orçamento, projeção e rateio",()=>{m=D.today.slice(0,7);go(7)})+
     route("Contas previstas",icons[2],next?"Dia "+next.due.slice(-2)+" · "+privateMoney(M.due):"Sem vencimentos",()=>go(2))+
     (hasTarget(M.goal)&&free!=null?route("Quanto pode sobrar",icons[3],privateMoney(free),()=>modal("Quanto pode sobrar",calc())):"")+
     (showBalance?route("Diferença entre entradas e saídas",art.flow,privateMoney(net),flow):"")+
@@ -1995,7 +1997,7 @@ async function refresh(op="wake") {
     }
     const changed = result.checked !== (D.s.checked||0) || result.attempt !== (D.s.attempt||0);
     if (changed || op==="progress") {
-      if (document.querySelector("dialog[open], #sim")) {
+      if (document.querySelector("dialog[open], #sim, #house-split")) {
         showProgress(result.error?"A consulta falhou. Histórico preservado.":"Consulta concluída.",true);
       } else {
         await load();
@@ -2127,10 +2129,496 @@ else loginForm();
 let advancedExtendedMatching=false;
 let advancedSection="overview";
 let advancedMode="central", advancedHorizon=4, advancedRequest=0, advancedScenario="";
+let advancedSimMode="can_i_spend";
+let houseDraft=null;
 function advancedPlanning(){
-  return planningTabs()+sec("Planejamento avançado",btn("Voltar às metas",()=>go(3))+
+  return planningTabs()+sec("Planejamento financeiro",btn("Voltar às metas",()=>go(3))+
     '<div id="advanced-content" aria-live="polite">Carregando planejamento…</div>');
 }
+function salaryReasonPT(reason){
+  return ({
+    only_one_month:"Apenas um mês de salário encontrado até agora; precisamos de pelo menos 2 meses para confirmar o padrão.",
+    irregular_amounts:"Os valores recebidos variam bastante entre meses; nenhuma renda fixa foi assumida.",
+    ambiguous_pix:"Há transferências Pix recorrentes sem padrão claro o bastante para assumir como salário.",
+    no_history:"Salário ainda não identificado com segurança no histórico."
+  })[reason]||"Salário ainda não identificado com segurança no histórico.";
+}
+function pctLabel(part,base){
+  if(part==null||!base||base<=0)return "";
+  return ((part*100)/base).toFixed(1).replace(".",",")+"% do salário";
+}
+function renderExecutiveCard(currentView,result,budget){
+  const sal=result.salary;
+  const bal=currentView.cash.balance;
+  const extraTotal=(result.extraordinaryIncomes||[]).reduce((a,x)=>a+x.amount,0);
+  return '<article class="plan-piece advanced-hero"><strong>Resumo automático</strong>'+
+    (sal
+      ? row("Salário identificado",money(sal.wage))+
+        row("Dia habitual",String(sal.day))+
+        row("Origem",sal.explicit?"Salário bancário":"Pix recorrente · estimativa")+
+        row("Histórico",E(sal.dates.map(isoDateBR).join(" · ")))
+      : '<p class="advanced-note">'+E(salaryReasonPT(result.salaryReason))+'</p>')+
+    row("Saldo livre em conta",bal==null?"A conferir":money(bal))+
+    (budget.monthsAnalyzed>0
+      ? row("Custo mensal regular",money(budget.totalWithInstallments)+(sal?" · "+pctLabel(budget.totalWithInstallments,sal.wage):""))+
+        (budget.installmentsSubtotal>0?row("Sem parcelas temporárias",money(budget.totalWithoutInstallments)+(sal?" · "+pctLabel(budget.totalWithoutInstallments,sal.wage):"")):"")+
+        (budget.freeWithInstallments!=null?row(budget.freeWithInstallments<0?"Falta no orçamento regular":"Sobra regular estimada",money(Math.abs(budget.freeWithInstallments))):"")
+      : '<p class="advanced-note">Assim que houver meses fechados sincronizados, o orçamento regular aparece aqui automaticamente.</p>')+
+    (extraTotal>0?row("Entradas extras recentes",money(extraTotal)+' <span class="purpose">Separado do salário</span>'):"")+
+    '<div class="goal-actions">'+
+      btn("Divisão de despesas",()=>{advancedSection="details";showAdvancedSection();scrollTo(0,0);})+
+      btn("Exportar relatório / PDF",()=>advancedReport(lastAdvancedState,result,budget,lastAdvancedInsights))+
+    '</div></article>';
+}
+function renderBudgetProfileCard(budget){
+  if(!budget.monthsAnalyzed&&!budget.activeInstallments.length){
+    return '<article class="plan-piece"><strong>Orçamento mensal regular</strong><p class="advanced-note">Sem meses fechados suficientes para calcular médias automáticas.</p></article>';
+  }
+  const sal=budget.salaryBase;
+  const extraHouse=(budget.houseSplit?.items||[]).filter(sp=>!budget.debitItems.some(d=>d.key===sp.key));
+  const debitCount=budget.debitItems.length+extraHouse.length;
+  const debitDetails=debitCount
+    ? budget.debitItems.map(d=>{
+        const sp=budget.houseSplit?.items?.find(x=>x.key===d.key);
+        const valShow=sp?sp.personal:d.avgAmount;
+        const tag=sp?(sp.mode==="already_partial"?" · só sua parte":" · com rateio"):"";
+        return row(E(d.label)+'<small class="sub-meta"> · '+E(catPT(d.cat))+(d.typicalDay?' · dia '+d.typicalDay:'')+E(tag)+'</small>',money(valShow));
+      }).join("")+extraHouse.map(sp=>
+        row(E(sp.label)+'<small class="sub-meta"> · Conta da casa (rateio)</small>',money(sp.personal))
+      ).join("")
+    : '<p class="advanced-note">Nenhuma conta recorrente detectada no débito.</p>';
+  const subDetails=budget.creditFixedItems.length
+    ? budget.creditFixedItems.map(s=>row(E(s.label)+'<small class="sub-meta"> · '+s.monthsCount+' meses</small>',money(s.avgAmount))).join("")
+    : '<p class="advanced-note">Nenhuma assinatura fixa recorrente identificada.</p>';
+  const varDetails=budget.variableCategories.length
+    ? budget.variableCategories.map(v=>row(E(catPT(v.cat))+'<small class="sub-meta"> · faixa '+money(v.minMonthly)+' a '+money(v.maxMonthly)+'</small>',money(v.avgMonthly))).join("")
+    : '<p class="advanced-note">Sem histórico variável suficiente.</p>';
+  const instDetails=budget.activeInstallments.length
+    ? budget.activeInstallments.map(x=>row(E(x.purchaseName)+'<small class="sub-meta"> · '+E(x.currentPart)+' · alívio '+E(advancedMonthLabel(x.reliefMonth))+'</small>',money(x.monthlyCost))).join("")
+    : '<p class="advanced-note">Nenhuma parcela ativa no momento.</p>';
+  return '<article class="plan-piece"><strong>Orçamento mensal regular</strong>'+
+    '<p class="advanced-note">Calculado automaticamente com base nos últimos '+budget.monthsAnalyzed+(budget.monthsAnalyzed===1?" mês fechado":" meses fechados")+' do banco'+(budget.houseSplit?' (rateio salvo aplicado)':"")+'.</p>'+
+    row("Débito e contas fixas",money(budget.debitSubtotal))+
+    row("Crédito fixo e assinaturas",money(budget.creditFixedSubtotal))+
+    row("Variáveis habituais",money(budget.variableSubtotal))+
+    row("Parcelas temporárias ativas",money(budget.installmentsSubtotal))+
+    '<div class="advanced-subtotal">'+
+      row("Total com parcelas",money(budget.totalWithInstallments)+(sal?" ("+pctLabel(budget.totalWithInstallments,sal)+")":""))+
+      row("Total sem parcelas",money(budget.totalWithoutInstallments)+(sal?" ("+pctLabel(budget.totalWithoutInstallments,sal)+")":""))+
+      (budget.freeWithoutInstallments!=null?row("Sobra sem parcelas",money(budget.freeWithoutInstallments)):"")+
+    '</div>'+
+    '<details class="advanced-range"><summary>Ver detalhamento por bloco</summary>'+
+      '<h4>Débito e contas da casa ('+debitCount+')</h4>'+debitDetails+
+      '<h4>Assinaturas e fixos no cartão ('+budget.creditFixedItems.length+')</h4>'+subDetails+
+      '<h4>Gastos variáveis habituais ('+budget.variableCategories.length+')</h4>'+varDetails+
+      '<h4>Parcelas ativas ('+budget.activeInstallments.length+')</h4>'+instDetails+
+    '</details></article>';
+}
+function renderInsightsSection(insights){
+  const parts=[];
+  if(insights.installmentRelief.length){
+    parts.push('<article class="plan-piece"><strong>Alívio automático de parcelas</strong>'+
+      insights.installmentRelief.map(r=>
+        '<details class="advanced-range"><summary>A partir de '+E(advancedMonthLabel(r.reliefMonth))+' · <b>+'+money(r.totalRelief)+'/mês</b> ('+r.items.length+(r.items.length===1?" compra":" compras")+')</summary>'+
+        r.items.map(it=>row(E(it.purchaseName)+' · '+E(it.part+'/'+it.totalParts)+' ('+E(accountPT(it.account||""))+')',money(it.amount))).join("")+
+        '</details>'
+      ).join("")+'<p class="advanced-note">O alívio entra no mês seguinte ao pagamento da última parcela; não é saldo disponível hoje.</p></article>');
+  }
+  if(insights.extraReserve){
+    const er=insights.extraReserve;
+    parts.push('<article class="plan-piece"><strong>Reserva sugerida de entrada extra</strong>'+
+      row("Entrada extra detectada",money(er.extraAmount))+
+      row("Reservar para "+E(advancedMonthLabel(er.nextMonth)),money(er.coverDeficit))+
+      row("Saldo livre da entrada extra",money(er.remainingExtra))+
+      '</article>');
+  }
+  if(insights.cardPressure){
+    const cp=insights.cardPressure;
+    parts.push('<article class="plan-piece"><strong>Atenção no cartão · '+E(advancedMonthLabel(cp.month))+'</strong>'+
+      row(E(accountPT(cp.account)),money(cp.projectedBill))+
+      '<p class="advanced-note">Fatura projetada acima da sua média regular no cartão. Confira a composição do mês antes de parcelar novos gastos.</p></article>');
+  }
+  if(insights.savingsOpportunities.length||insights.splitSavings>0){
+    parts.push('<article class="plan-piece"><strong>Oportunidades de economia</strong>'+
+      (insights.splitSavings>0?row("Rateio da casa salvo vs 50/50","+"+money(insights.splitSavings)+"/mês"):"")+
+      insights.savingsOpportunities.map(o=>
+        '<div class="opp-item">'+row(E(o.kind==="subscriptions"?"Assinaturas ("+o.count+")":catPT(o.cat)),'Média '+money(o.avgMonthly)+'/mês')+
+        '<p class="advanced-note">Potencial realista: '+money(o.lowSave)+' a '+money(o.highSave)+'/mês. '+E(o.hint)+'</p></div>'
+      ).join("")+'</article>');
+  }
+  return parts.length?'<h3>Próximos passos e economia</h3>'+parts.join(""):"";
+}
+function renderSimulatorCard(budget,assistantCtx){
+  const topMerchant=budget.frequentMerchants[0]||null;
+  const baseTicket=topMerchant?Math.max(500,Math.round(topMerchant.avgTicket/500)*500):2500;
+  const t1=Math.max(500,Math.round((baseTicket*0.8)/500)*500);
+  const t2=baseTicket;
+  const t3=Math.max(t2+500,Math.round((baseTicket*1.25)/500)*500);
+  const todayDay=Number(D.today.slice(-2));
+  const remVisits=topMerchant?Math.max(1,Math.round(topMerchant.avgVisitsPerMonth*Math.max(0.15,(30-todayDay)/30))):8;
+  const nextVisits=topMerchant?topMerchant.avgVisitsPerMonth:20;
+  return '<article class="plan-piece" id="advanced-sim">'+
+    helpHead("Simulador instantâneo",[
+      ["Sem alterar nada","Todos os cálculos rodam localmente no aparelho sem alterar seu extrato ou metas."],
+      ["Posso gastar?","Testa uma compra no débito ou parcelada no cartão sobre o saldo projetado."],
+      ["Gasto frequente","Simula idas restantes no mês e no próximo mês em 3 faixas de valor médio por ida."],
+      ["Recebi extra","Simula quanto sobra e quanto reservar ao receber um valor extra."]])+
+    '<div class="sim-tabs">'+
+      [["can_i_spend","Posso gastar?"],["frequent_expense","Gasto frequente"],["extra_income","Recebi extra"]].map(([id,label])=>
+        '<button type="button" class="'+(advancedSimMode===id?"primary":"")+'" data-sim-mode="'+id+'">'+label+'</button>'
+      ).join("")+
+    '</div>'+
+    '<div data-sim-panel="can_i_spend"'+(advancedSimMode==="can_i_spend"?"":" hidden")+'>'+
+      num("simAmount","Valor da compra (R$)",15000)+
+      sel("simMethod","Forma de pagamento",[["debit","Débito / Pix hoje"],["credit","Cartão de crédito"]],"debit")+
+      '<div id="sim-inst-wrap" hidden>'+field("simInstallments","Parcelas (1 a 24)","1",'type="number" min="1" max="24"')+'</div>'+
+    '</div>'+
+    '<div data-sim-panel="frequent_expense"'+(advancedSimMode==="frequent_expense"?"":" hidden")+'>'+
+      (budget.frequentMerchants.length
+        ? '<div class="sim-chips">'+budget.frequentMerchants.slice(0,4).map((fm,idx)=>
+            '<button type="button" class="sim-chip" data-fm-idx="'+idx+'">'+E(fm.label)+' · '+money(fm.avgTicket)+'</button>'
+          ).join("")+'</div>'
+        : '')+
+      field("simFreqLabel","Qual gasto frequente?",topMerchant?.label||"Café / padaria / transporte",'maxlength="60"')+
+      '<div class="sim-grid-2">'+
+        field("simRemVisits","Idas restantes neste mês",String(remVisits),'type="number" min="0" max="60"')+
+        field("simNextVisits","Idas no próximo mês",String(nextVisits),'type="number" min="0" max="120"')+
+      '</div>'+
+      '<div class="sim-grid-3">'+
+        num("simT1","Faixa 1 (R$)",t1)+
+        num("simT2","Faixa 2 (R$)",t2)+
+        num("simT3","Faixa 3 (R$)",t3)+
+      '</div>'+
+    '</div>'+
+    '<div data-sim-panel="extra_income"'+(advancedSimMode==="extra_income"?"":" hidden")+'>'+
+      num("simExtraAmount","Quanto recebeu a mais? (R$)",50000)+
+      check("simAlreadyIn","Esse valor já está no saldo em conta",false)+
+      num("simDeduct","Compra ou gasto opcional a abater (R$)",0)+
+    '</div>'+
+    '<div id="advanced-sim-out" class="sim-output" aria-live="polite"></div>'+
+    '<p class="advanced-note">Simulação instantânea por botões. Base determinística pronta para futura aba de conversa com IA.</p>'+
+  '</article>';
+}
+function bindSimulator(budget,assistantCtx){
+  const root=$("#advanced-sim");
+  if(!root)return;
+  const out=$("#advanced-sim-out");
+  const parsePos=selStr=>{
+    const raw=root.querySelector(selStr)?.value||"";
+    if(!raw.trim())return 0;
+    try{return Math.max(0,pos(raw)||0);}catch{return 0;}
+  };
+  const renderOut=()=>{
+    if(advancedSimMode==="can_i_spend"){
+      const amount=parsePos('[name="simAmount"]');
+      const method=root.querySelector('[name="simMethod"]').value;
+      const instWrap=root.querySelector("#sim-inst-wrap");
+      instWrap.hidden=method!=="credit";
+      const installments=method==="credit"?Math.max(1,Math.min(24,Number(root.querySelector('[name="simInstallments"]').value)||1)):1;
+      const ans=AmoraPlanning.evaluateQuickQuestion({kind:"can_i_spend",amount,method,installments},assistantCtx);
+      const badge=ans.verdict==="ok"?"Cabe no plano":ans.verdict==="tight"?"Margem apertada":ans.verdict==="shortfall"?"Pode faltar saldo":"Saldo a conferir";
+      out.innerHTML='<div class="sim-verdict is-'+ans.verdict+'"><strong>'+E(badge)+'</strong><p>'+E(ans.answerSummary)+'</p></div>'+
+        row("Menor saldo projetado",money(ans.numbers.newMinCash))+
+        (ans.impactByMonth?.length?'<details class="advanced-range"><summary>Ver impacto mês a mês</summary>'+
+          ans.impactByMonth.map(p=>row(E(advancedMonthLabel(p.key))+(p.delta?' ('+money(p.delta)+')':''),money(p.closingCash))).join("")+'</details>':"");
+      return;
+    }
+    if(advancedSimMode==="frequent_expense"){
+      const label=root.querySelector('[name="simFreqLabel"]').value.trim()||"Gasto frequente";
+      const rem=Math.max(0,Math.min(60,Number(root.querySelector('[name="simRemVisits"]').value)||0));
+      const next=Math.max(0,Math.min(120,Number(root.querySelector('[name="simNextVisits"]').value)||0));
+      const tickets=[parsePos('[name="simT1"]'),parsePos('[name="simT2"]'),parsePos('[name="simT3"]')].filter(n=>n>0);
+      if(!tickets.length){out.innerHTML='<p class="advanced-note">Informe pelo menos um valor por ida.</p>';return;}
+      const ans=AmoraPlanning.evaluateQuickQuestion({kind:"frequent_expense",label,remainingVisitsThisMonth:rem,monthlyVisitsNext:next,ticketOptions:tickets},assistantCtx);
+      const tiers=ans.numbers.tiers||[];
+      const m0=assistantCtx.periods[0]?advancedMonthLabel(assistantCtx.periods[0].key):"Mês atual";
+      const m1=assistantCtx.periods[1]?advancedMonthLabel(assistantCtx.periods[1].key):"Próximo mês";
+      out.innerHTML='<p class="advanced-note">'+E(label)+' · '+rem+' idas em '+E(m0)+' + '+next+' idas em '+E(m1)+'</p>'+
+        '<div class="sim-tiers">'+tiers.map(t=>
+          '<div class="sim-tier"><strong>'+money(t.ticket)+'/ida</strong>'+
+          row("Custo 2 meses",money(t.totalCost2Months))+
+          row("Fim de "+E(m0),money(t.closingMonth0))+
+          (assistantCtx.periods[1]?row("Fim de "+E(m1),money(t.closingMonth1)):"")+
+          '</div>'
+        ).join("")+'</div>';
+      return;
+    }
+    if(advancedSimMode==="extra_income"){
+      const extraAmount=parsePos('[name="simExtraAmount"]');
+      const alreadyInBalance=!!root.querySelector('[name="simAlreadyIn"]').checked;
+      const deductPurchase=parsePos('[name="simDeduct"]');
+      const ans=AmoraPlanning.evaluateQuickQuestion({kind:"extra_income",extraAmount,alreadyInBalance,deductPurchase},assistantCtx);
+      const badge=ans.verdict==="ok"?"Saldo positivo":ans.verdict==="tight"?"Margem apertada":ans.verdict==="shortfall"?"Ainda falta margem":"Saldo a conferir";
+      out.innerHTML='<div class="sim-verdict is-'+ans.verdict+'"><strong>'+E(badge)+'</strong><p>'+E(ans.answerSummary)+'</p></div>'+
+        row("Entrada extra",money(ans.numbers.extraAmount))+
+        (deductPurchase?row("Compra abatida",money(deductPurchase)):"")+
+        row("Reserva sugerida",money(ans.numbers.reserveNeeded))+
+        row("Saldo consolidado previsto",money(ans.numbers.consolidatedClosing));
+    }
+  };
+  root.querySelectorAll("[data-sim-mode]").forEach(b=>b.onclick=()=>{
+    advancedSimMode=b.dataset.simMode;
+    root.querySelectorAll("[data-sim-mode]").forEach(x=>x.classList.toggle("primary",x.dataset.simMode===advancedSimMode));
+    root.querySelectorAll("[data-sim-panel]").forEach(p=>p.hidden=p.dataset.simPanel!==advancedSimMode);
+    renderOut();
+  });
+  root.querySelectorAll("[data-fm-idx]").forEach(b=>b.onclick=()=>{
+    const fm=budget.frequentMerchants[Number(b.dataset.fmIdx)];
+    if(!fm)return;
+    const base=Math.max(500,Math.round(fm.avgTicket/500)*500);
+    root.querySelector('[name="simFreqLabel"]').value=fm.label;
+    root.querySelector('[name="simNextVisits"]').value=String(fm.avgVisitsPerMonth);
+    root.querySelector('[name="simT1"]').value=val(Math.max(500,Math.round((base*0.8)/500)*500));
+    root.querySelector('[name="simT2"]').value=val(base);
+    root.querySelector('[name="simT3"]').value=val(Math.max(base+500,Math.round((base*1.25)/500)*500));
+    renderOut();
+  });
+  root.querySelectorAll("input,select").forEach(el=>{
+    el.addEventListener("input",renderOut);
+    el.addEventListener("change",renderOut);
+  });
+  renderOut();
+}
+function initHouseDraft(budget,state){
+  const savedCfg=D.s["split:house"]||null;
+  const overrides={};
+  for(const [k,v] of Object.entries(savedCfg?.overrides||{}))overrides[k]={...v};
+  const extraItems=(savedCfg?.extraItems||[]).map(x=>({...x}));
+  houseDraft={
+    mode:savedCfg?.mode||"equal",
+    selfBps:savedCfg?.selfBps??5000,
+    payer:savedCfg?.payer||"self",
+    otherLabel:savedCfg?.otherLabel||"Outra pessoa",
+    otherIncome:savedCfg?.otherIncome??null,
+    selfIncomeEstimate:savedCfg?.selfIncomeEstimate??null,
+    overrides,
+    extraItems,
+    saved:!!savedCfg
+  };
+}
+function renderHouseholdSplitSection(budget,state){
+  if(!houseDraft)initHouseDraft(budget,state);
+  const items=AmoraPlanning.buildHouseholdItems(budget.debitItems,D,state,houseDraft);
+  const detectedSalary=budget.salaryBase;
+  return '<article class="plan-piece" id="house-split">'+
+    helpHead("Rateio da casa (automático)",[
+      ["Sem formulários obrigatórios","Contas recorrentes da casa vêm do histórico bancário. Marque apenas as que entram no rateio."],
+      ["Já pago só minha parte","Quando o valor que aparece no seu extrato já é apenas a sua metade/parte, marque esta opção para o Amora nunca dividir duas vezes."],
+      ["Proporcional à renda","Usa seu salário identificado automaticamente no banco e a renda informada voluntariamente da outra pessoa."],
+      ["Salvar regra","As simulações são instantâneas. Nada muda no plano até você tocar em Salvar regra de rateio."]])+
+    '<div class="house-modes">'+
+      [["equal","Igual (50/50)"],["proportional","Proporcional"],["custom","Personalizado"]].map(([id,label])=>
+        '<button type="button" class="'+(houseDraft.mode===id?"primary":"")+'" data-house-mode="'+id+'">'+label+'</button>'
+      ).join("")+
+    '</div>'+
+    '<div id="house-slider-box"'+(houseDraft.mode==="custom"?"":" hidden")+'>'+
+      '<label>Sua parte: <b id="house-pct-label">'+(houseDraft.selfBps/100).toFixed(1).replace(".",",")+'%</b> · '+E(houseDraft.otherLabel)+': <b id="house-other-pct">'+((10000-houseDraft.selfBps)/100).toFixed(1).replace(".",",")+'%</b>'+
+      '<input id="house-bps-slider" type="range" min="0" max="100" step="0.5" value="'+(houseDraft.selfBps/100)+'"></label>'+
+    '</div>'+
+    '<div class="house-incomes">'+
+      (detectedSalary!=null
+        ? row("Seu salário (banco)",money(detectedSalary))
+        : num("houseSelfIncome","Sua renda estimada (opcional)",houseDraft.selfIncomeEstimate))+
+      '<div class="sim-grid-2">'+
+        field("houseOtherLabel","Outra pessoa",houseDraft.otherLabel,'maxlength="40"')+
+        num("houseOtherIncome","Renda da outra pessoa (opcional)",houseDraft.otherIncome)+
+      '</div>'+
+    '</div>'+
+    '<h4>Contas da casa ('+items.length+')</h4>'+
+    '<div id="house-items-list">'+(items.length
+      ? items.map((it,idx)=>
+        '<div class="house-item" data-house-key="'+E(it.key)+'">'+
+          '<div class="house-item-head">'+
+            '<label class="house-check"><input type="checkbox" data-hi-inc="'+idx+'"'+(it.included?" checked":"")+'> <span>'+E(it.label)+'</span></label>'+
+            '<b>'+money(it.amount)+'</b>'+
+          '</div>'+
+          '<div class="house-item-opts">'+
+            '<select aria-label="Tipo de valor de '+E(it.label)+'" data-hi-mode="'+idx+'">'+
+              '<option value="full"'+(it.mode==="full"?" selected":"")+'>Valor integral</option>'+
+              '<option value="already_partial"'+(it.mode==="already_partial"?" selected":"")+'>Já pago só minha parte</option>'+
+            '</select>'+
+            '<select aria-label="Quem paga '+E(it.label)+'" data-hi-payer="'+idx+'"'+(it.mode==="already_partial"?" disabled":"")+'>'+
+              '<option value="self"'+(it.payer==="self"?" selected":"")+'>Eu pago</option>'+
+              '<option value="other"'+(it.payer==="other"?" selected":"")+'>'+E(houseDraft.otherLabel)+' paga</option>'+
+            '</select>'+
+            (it.source==="manual"?'<button type="button" class="link" data-hi-remove="'+E(it.id)+'">Remover</button>':"")+
+          '</div>'+
+        '</div>'
+      ).join("")
+      : '<p class="advanced-note">Nenhuma conta fixa da casa foi detectada no débito. Você pode adicionar uma conta abaixo.</p>')+
+    '</div>'+
+    '<div class="goal-actions">'+
+      '<button type="button" id="house-add-item">+ Adicionar conta da casa</button>'+
+    '</div>'+
+    '<div id="house-split-preview" aria-live="polite"></div>'+
+    '<div class="goal-actions">'+
+      '<button type="button" class="primary" id="house-save-btn">Salvar regra de rateio</button>'+
+      (houseDraft.saved?'<button type="button" id="house-clear-btn">Limpar regra salva</button>':"")+
+    '</div>'+
+  '</article>';
+}
+function bindHouseholdSplit(budget,state){
+  const root=$("#house-split");
+  if(!root||!houseDraft)return;
+  const previewBox=$("#house-split-preview");
+  const computePreview=()=>{
+    const items=AmoraPlanning.buildHouseholdItems(budget.debitItems,D,state,houseDraft);
+    const selfIncome=budget.salaryBase??houseDraft.selfIncomeEstimate??null;
+    const prev=AmoraPlanning.householdSplitPreview(items,{
+      mode:houseDraft.mode,
+      selfBps:houseDraft.selfBps,
+      selfIncome,
+      otherIncome:houseDraft.otherIncome,
+      otherLabel:houseDraft.otherLabel||"Outra pessoa"
+    });
+    const mEq=prev.models.equal, mProp=prev.models.proportional, mSel=prev.models.selected;
+    const cards=[mEq,mProp,houseDraft.mode==="custom"?mSel:null].filter(Boolean);
+    const propWarn=houseDraft.mode==="proportional"&&!prev.proportionalAvailable
+      ? '<p class="advanced-note">Informe a renda da outra pessoa'+(selfIncome==null?' e sua renda estimada':'')+' para ativar o rateio proporcional exato. Enquanto isso, mostramos 50/50 como referência.</p>'
+      : '';
+    const compareHtml='<div class="house-compare">'+cards.map(m=>
+      '<div class="house-col'+(m.bps===prev.targetSelfBps?' is-active':'')+'">'+
+        '<strong>'+E(m.label)+'</strong>'+
+        row("Sua parte",money(m.selfTotal)+(m.selfPctOfIncome!=null?' ('+String(m.selfPctOfIncome).replace(".",",")+'%)':''))+
+        row(E(prev.otherLabel),m.hasPartialUnknown?"Parcial · ver itens":money(m.otherTotal)+(m.otherPctOfIncome!=null?' ('+String(m.otherPctOfIncome).replace(".",",")+'%)':''))+
+        (m.otherFreeBalance!=null?row("Sobra de "+E(prev.otherLabel),money(m.otherFreeBalance)):"")+
+        (m.savingsVs50!==0?row(m.savingsVs50>0?"Sua economia vs 50/50":"Diferença vs 50/50",(m.savingsVs50>0?"+":"−")+money(Math.abs(m.savingsVs50))+"/mês"):"")+
+      '</div>'
+    ).join("")+'</div>';
+    const summaryHtml=prev.items.length
+      ? '<div class="advanced-subtotal">'+
+          row("Sua parte no mês",money(prev.selfTotal))+
+          row("Sai da sua conta",money(prev.disbursementTotal))+
+          (prev.refundTotal>0?row("Reembolso esperado",money(prev.refundTotal)):"")+
+        '</div>'+
+        '<details class="advanced-range"><summary>Ver conta a conta ('+prev.items.length+')</summary>'+
+          prev.items.map(it=>
+            '<div class="opp-item">'+
+              row(E(it.label),money(it.personal)+' <small class="sub-meta">(sua parte)</small>')+
+              '<p class="advanced-note">'+E(it.note)+(it.otherPart!=null?' · '+E(prev.otherLabel)+': '+money(it.otherPart):'')+'</p>'+
+            '</div>'
+          ).join("")+
+        '</details>'
+      : '<p class="advanced-note">Marque pelo menos uma conta acima para ver o cálculo do rateio.</p>';
+    previewBox.innerHTML=propWarn+compareHtml+summaryHtml;
+  };
+  root.querySelectorAll("[data-house-mode]").forEach(b=>b.onclick=()=>{
+    houseDraft.mode=b.dataset.houseMode;
+    root.querySelectorAll("[data-house-mode]").forEach(x=>x.classList.toggle("primary",x.dataset.houseMode===houseDraft.mode));
+    root.querySelector("#house-slider-box").hidden=houseDraft.mode!=="custom";
+    computePreview();
+  });
+  const slider=root.querySelector("#house-bps-slider");
+  if(slider)slider.oninput=()=>{
+    houseDraft.selfBps=Math.round(Number(slider.value)*100);
+    root.querySelector("#house-pct-label").textContent=(houseDraft.selfBps/100).toFixed(1).replace(".",",")+"%";
+    root.querySelector("#house-other-pct").textContent=((10000-houseDraft.selfBps)/100).toFixed(1).replace(".",",")+"%";
+    computePreview();
+  };
+  const otherLabelInput=root.querySelector('[name="houseOtherLabel"]');
+  if(otherLabelInput)otherLabelInput.oninput=()=>{
+    houseDraft.otherLabel=otherLabelInput.value.trim()||"Outra pessoa";
+    computePreview();
+  };
+  const parseOptIncome=el=>{
+    const raw=(el?.value||"").trim();
+    if(!raw)return null;
+    try{return pos(raw);}catch{return null;}
+  };
+  const otherInc=root.querySelector('[name="houseOtherIncome"]');
+  if(otherInc)otherInc.oninput=()=>{houseDraft.otherIncome=parseOptIncome(otherInc);computePreview();};
+  const selfInc=root.querySelector('[name="houseSelfIncome"]');
+  if(selfInc)selfInc.oninput=()=>{houseDraft.selfIncomeEstimate=parseOptIncome(selfInc);computePreview();};
+
+  const items=AmoraPlanning.buildHouseholdItems(budget.debitItems,D,state,houseDraft);
+  root.querySelectorAll("[data-hi-inc]").forEach(cb=>cb.onchange=()=>{
+    const it=items[Number(cb.dataset.hiInc)];
+    if(!it)return;
+    houseDraft.overrides[it.key]={...(houseDraft.overrides[it.key]||{}),included:cb.checked};
+    computePreview();
+  });
+  root.querySelectorAll("[data-hi-mode]").forEach(sl=>sl.onchange=()=>{
+    const idx=Number(sl.dataset.hiMode), it=items[idx];
+    if(!it)return;
+    houseDraft.overrides[it.key]={...(houseDraft.overrides[it.key]||{}),mode:sl.value};
+    const payerSel=root.querySelector('[data-hi-payer="'+idx+'"]');
+    if(payerSel)payerSel.disabled=sl.value==="already_partial";
+    computePreview();
+  });
+  root.querySelectorAll("[data-hi-payer]").forEach(sl=>sl.onchange=()=>{
+    const it=items[Number(sl.dataset.hiPayer)];
+    if(!it)return;
+    houseDraft.overrides[it.key]={...(houseDraft.overrides[it.key]||{}),payer:sl.value};
+    computePreview();
+  });
+  root.querySelectorAll("[data-hi-remove]").forEach(b=>b.onclick=()=>{
+    const rid=b.dataset.hiRemove;
+    houseDraft.extraItems=houseDraft.extraItems.filter(x=>x.id!==rid);
+    delete houseDraft.overrides["extra:"+rid];
+    const secEl=root.parentElement;
+    if(secEl){
+      root.outerHTML=renderHouseholdSplitSection(budget,state);
+      bindHouseholdSplit(budget,state);
+    }
+  });
+  const addBtn=root.querySelector("#house-add-item");
+  if(addBtn)addBtn.onclick=()=>{
+    modal("Adicionar conta da casa",
+      field("label","Nome da conta","","required maxlength=80")+
+      num("amount","Valor mensal (R$)",null,"required")+
+      sel("mode","Tipo de valor",[["full","Valor integral"],["already_partial","Já pago só minha parte"]],"full")+
+      sel("payer","Quem paga?",[["self","Eu pago"],["other",(houseDraft.otherLabel||"Outra pessoa")+" paga"]],"self"),
+      async f=>{
+        try{
+          const label=f.label.trim();
+          if(!label)throw Error("Informe o nome da conta.");
+          if(houseDraft.extraItems.length>=30)throw Error("Limite de 30 contas adicionais atingido.");
+          const amount=pos(f.amount);
+          if(!amount)throw Error("Informe um valor positivo.");
+          const id=crypto.randomUUID().replaceAll("-","").slice(0,16);
+          houseDraft.extraItems.push({id,label:label.slice(0,80),amount,mode:f.mode,payer:f.payer});
+          dlg.close();
+          const curRoot=$("#house-split");
+          if(curRoot){
+            curRoot.outerHTML=renderHouseholdSplitSection(budget,state);
+            bindHouseholdSplit(budget,state);
+          }
+        }catch(err){alert(err.message);}
+      },"Adicionar");
+  };
+  const saveBtn=root.querySelector("#house-save-btn");
+  if(saveBtn)saveBtn.onclick=async()=>{
+    try{
+      const payload={
+        mode:houseDraft.mode,
+        selfBps:houseDraft.selfBps,
+        payer:houseDraft.payer,
+        otherLabel:(houseDraft.otherLabel||"Outra pessoa").trim().slice(0,60)||"Outra pessoa",
+        otherIncome:houseDraft.otherIncome,
+        selfIncomeEstimate:houseDraft.selfIncomeEstimate,
+        overrides:houseDraft.overrides,
+        extraItems:houseDraft.extraItems
+      };
+      await api("set",{values:{"split:house":payload}});
+      D.s["split:house"]=payload;
+      houseDraft.saved=true;
+      feedback("Rateio salvo");
+      await loadAdvanced();
+    }catch(err){alert(err.message);}
+  };
+  const clearBtn=root.querySelector("#house-clear-btn");
+  if(clearBtn)clearBtn.onclick=async()=>{
+    try{
+      await api("set",{values:{"split:house":null}});
+      delete D.s["split:house"];
+      houseDraft=null;
+      feedback("Rateio removido");
+      await loadAdvanced();
+    }catch(err){alert(err.message);}
+  };
+  computePreview();
+}
+let lastAdvancedState=null, lastAdvancedInsights=null;
 async function loadAdvanced(){
   const request=++advancedRequest;
   try{
@@ -2140,24 +2628,76 @@ async function loadAdvanced(){
     const scenario=live.find(e=>e.id===advancedScenario&&e.kind==="scenario");
     const valid=scenario&&Object.entries(scenario.payload.baseRevisionRefs).every(([id,rev])=>live.some(e=>e.id===id&&e.revision===rev));
     if(!valid)advancedScenario="";
-    const result=AmoraPlanning.project(D,state,{mode:advancedMode,horizon:advancedHorizon,scenarioId:advancedScenario||undefined,extendedMatching:advancedExtendedMatching});
+    const currentView=AmoraEngine.model(D,D.today.slice(0,7));
+    const result=AmoraPlanning.project(D,state,{mode:advancedMode,horizon:advancedHorizon,scenarioId:advancedScenario||undefined,extendedMatching:advancedExtendedMatching,preparedView:currentView});
+    const splitCfg=D.s["split:house"]||null;
+    const budget=AmoraPlanning.budgetProfile(D,currentView,state,splitCfg);
+    const insights=AmoraPlanning.buildInsights(D,currentView,result,budget,budget.houseSplit);
+    const assistantCtx=AmoraPlanning.buildAssistantContext(D,state,{preparedView:currentView,projection:result,budget,insights,horizon:advancedHorizon,mode:advancedMode});
+    lastAdvancedState=state;
+    lastAdvancedInsights=insights;
+    initHouseDraft(budget,state);
     const entities=state.entities.filter(e=>!e.archived&&["income","commitment"].includes(e.kind));
     const content=$("#advanced-content");
-    content.innerHTML='<div class="advanced-nav" role="navigation" aria-label="Seções do planejamento">'+[["overview","Resumo"],["entries","Previsões"],["details","Organizar"]].map(([id,label])=>btn(label,()=>{advancedSection=id;showAdvancedSection();scrollTo(0,0);},advancedSection===id?"primary":"")).join("")+'</div><section data-advanced-section="overview"><div class="goal-actions">'+
-      [["conservative","Cauteloso"],["central","Provável"],["favorable","Favorável"]].map(([id,label])=>btn(label,()=>{advancedMode=id;loadAdvanced();},advancedMode===id?"primary":"")).join("")+'</div>'+
-      '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
-      helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["Possível falta","Valor necessário para evitar saldo negativo durante o mês, considerando saldo acumulado, receitas e pagamentos por data. Salário automático estimado pela data habitual identificada no histórico; pagamentos no mesmo dia entram primeiro. Não é necessariamente o déficit final."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
-      (result.warnings.length?'<p>Dados a conferir</p>':"")+
-      (result.salary?'<article class="plan-piece"><strong>Salário identificado</strong>'+row("Valor previsto",money(result.salary.wage))+row("Dia habitual",String(result.salary.day))+row("Origem",result.salary.explicit?"Salário bancário":"Pix recorrente · estimativa")+row("Histórico",E(result.salary.dates.map(isoDateBR).join(" · ")))+'</article>':'<p>Salário ainda não identificado com segurança no histórico.</p>')+btn("Divisão de despesas",()=>{advancedSection="details";showAdvancedSection();scrollTo(0,0);})+advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
-      '</section><section data-advanced-section="entries"><h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+(e.payload.purchaseRef?"":btn("Editar",()=>advancedForm(e.kind,e)))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
-      '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+btn("Usar compra parcelada",()=>importPurchase(state))+'</div></section><section data-advanced-section="details">'+advancedExtras(state,result)+'</section>';
+    content.innerHTML='<div class="advanced-nav" role="navigation" aria-label="Seções do planejamento">'+[["overview","Resumo"],["entries","Previsões"],["details","Rateio e plano"]].map(([id,label])=>btn(label,()=>{advancedSection=id;showAdvancedSection();scrollTo(0,0);},advancedSection===id?"primary":"")).join("")+'</div>'+
+      '<section data-advanced-section="overview">'+
+        renderExecutiveCard(currentView,result,budget)+
+        renderBudgetProfileCard(budget)+
+        '<div class="goal-actions">'+
+          [["conservative","Cauteloso"],["central","Provável"],["favorable","Favorável"]].map(([id,label])=>btn(label,()=>{advancedMode=id;loadAdvanced();},advancedMode===id?"primary":"")).join("")+
+        '</div>'+
+        '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
+        helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["Possível falta","Valor necessário para evitar saldo negativo durante o mês, considerando saldo acumulado, receitas e pagamentos por data. Salário automático estimado pela data habitual identificada no histórico; pagamentos no mesmo dia entram primeiro. Não é necessariamente o déficit final."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
+        (result.warnings.length?'<p>Dados a conferir</p>':"")+
+        advancedProjectionDeck(result.periods)+
+        renderSimulatorCard(budget,assistantCtx)+
+        advancedActions(result,state)+
+        renderInsightsSection(insights)+
+      '</section>'+
+      '<section data-advanced-section="entries"><h3>Receitas e compromissos</h3>'+
+        '<p class="advanced-note">Salário, faturas, parcelas e contas recorrentes já são lidos do banco. Cadastre aqui apenas itens futuros que o banco ainda não conhece.</p>'+
+        entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+(e.payload.purchaseRef?"":btn("Editar",()=>advancedForm(e.kind,e)))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
+        '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+btn("Usar compra parcelada",()=>importPurchase(state))+'</div>'+
+      '</section>'+
+      '<section data-advanced-section="details">'+
+        renderHouseholdSplitSection(budget,state)+
+        advancedExtras(state,result)+
+      '</section>';
     showAdvancedSection();
     bindPayments("advanced-projection");
+    bindSimulator(budget,assistantCtx);
+    bindHouseholdSplit(budget,state);
     $("#advanced-horizon").onchange=e=>{advancedHorizon=Number(e.target.value);loadAdvanced();};
   }catch(err){if(page===7&&request===advancedRequest)$("#advanced-content").textContent="Não foi possível carregar o planejamento. Tente abrir novamente.";}
 }
+function openPeriodBreakdown(p){
+  const cardsHtml=(p.cardBreakdown||[]).length
+    ? '<h4>Cartões no mês</h4>'+p.cardBreakdown.map(c=>
+        '<article class="plan-piece"><strong>'+E(accountPT(c.account))+'</strong>'+
+          row("Total previsto",money(c.total))+
+          (c.known>0?row("Já lançado / faturado",money(c.known)):"")+
+          (c.estimated>0?row("Estimado (parcelas/compras)",money(c.estimated)):"")+
+        '</article>'
+      ).join("")
+    : '';
+  const eventsHtml=p.events.length
+    ? '<details class="advanced-range"><summary>Ver movimentações previstas ('+p.events.length+')</summary>'+
+        p.events.map(e=>row(E(isoDateBR(e.date))+' · '+E(e.label||"Previsão"),(e.direction==="in"?"+":"−")+money(e.amount))).join("")+
+      '</details>'
+    : '<p class="advanced-note">Sem movimentações previstas neste mês.</p>';
+  modal("Composição · "+periodName(p.key),
+    row("Saldo inicial",money(p.openingCash))+
+    row("Receitas previstas",money(p.expectedInflows))+
+    row("Pagamentos no débito / contas",money(p.debitObligations||0))+
+    (p.goalObligations?row("Metas do mês",money(p.goalObligations)):"")+
+    row("Total de pagamentos",money(p.obligations))+
+    (p.budgetDiff!=null?row("Resultado do mês",money(p.budgetDiff)):"")+
+    row("Saldo previsto no fim do mês",money(p.closingCash))+
+    row("Menor saldo durante o mês",money(p.minimumCash))+
+    cardsHtml+eventsHtml);
+}
 function advancedProjectionDeck(periods){
-  return '<div id="advanced-projection"><div class="pay-track" tabindex="0" aria-label="Projeções mensais">'+periods.map((p,i)=>'<div class="pay-slide"><article class="deck-card advanced-month"><div class="deck-card-head"><strong class="deck-month">'+E(periodName(p.key))+'</strong><span class="deck-part">'+(i+1)+' / '+periods.length+'</span></div><div class="advanced-balance"><span>Saldo previsto no fim do mês</span><b>'+E(money(p.closingCash))+'</b></div>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Menor saldo",money(p.minimumCash))+'</article></div>').join("")+'</div><div class="pay-dots">'+periods.map((p,i)=>'<button type="button" aria-label="'+E(periodName(p.key))+'" aria-pressed="'+(i===0)+'"></button>').join("")+'</div></div>';
+  return '<div id="advanced-projection"><div class="pay-track" tabindex="0" aria-label="Projeções mensais">'+periods.map((p,i)=>'<div class="pay-slide"><article class="deck-card advanced-month"><div class="deck-card-head"><strong class="deck-month">'+E(periodName(p.key))+'</strong><span class="deck-part">'+(i+1)+' / '+periods.length+'</span></div><div class="advanced-balance"><span>Saldo previsto no fim do mês</span><b>'+E(money(p.closingCash))+'</b></div>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Menor saldo",money(p.minimumCash))+(p.budgetDiff!=null?row("Saldo do mês",(p.budgetDiff>=0?"+":"")+money(p.budgetDiff)):"")+btn("Ver composição do mês",()=>openPeriodBreakdown(p))+'</article></div>').join("")+'</div><div class="pay-dots">'+periods.map((p,i)=>'<button type="button" aria-label="'+E(periodName(p.key))+'" aria-pressed="'+(i===0)+'"></button>').join("")+'</div></div>';
 }
 function showAdvancedSection(){
   document.querySelectorAll("[data-advanced-section]").forEach(el=>{el.hidden=el.dataset.advancedSection!==advancedSection;});
@@ -2318,8 +2858,14 @@ function advancedActionText(a){
     default:return "Revise os dados do planejamento.";
   }
 }
-function advancedActionDetails(a,result){
-  if(a.kind==="installment_ending")return '<article class="plan-piece">'+row("Compra",E(a.purchaseName||"Compra parcelada"))+row("Cartão / conta",E(accountPT(a.account||"")))+row("Parcela",E(a.part+"/"+a.totalParts))+row("Mês",E(advancedMonthLabel(a.month)))+row("Valor",money(a.amount))+row("Origem",a.estimated?"Estimada":"Identificada")+'</article><p>Esse valor pode deixar de comprometer os próximos meses. Não é dinheiro já disponível.</p>';
+function advancedActionDetails(a,result,state){
+  if(a.kind==="installment_ending")return '<article class="plan-piece">'+row("Compra",E(a.purchaseName||"Compra parcelada"))+row("Cartão / conta",E(accountPT(a.account||"")))+row("Parcela",E(a.part+"/"+a.totalParts))+row("Última parcela",E(advancedMonthLabel(a.month)))+(a.reliefMonth?row("Alívio a partir de",E(advancedMonthLabel(a.reliefMonth))):"")+row("Valor",money(a.amount))+row("Origem",a.estimated?"Estimada":"Identificada")+'</article><p>Esse valor pode deixar de comprometer os próximos meses. Não é dinheiro já disponível.</p>';
+  if(a.kind==="unknown_cash"){
+    const hasPast=(result.warnings||[]).includes("past_occurrence_unreconciled");
+    return '<p>'+E(advancedActionText(a))+'</p>'+
+      (hasPast?'<p>Existe uma previsão manual com data anterior a hoje ainda sem conciliação. Revise ou arquive o item em Previsões para liberar o saldo projetado.</p>'+
+        btn("Revisar previsões antigas",()=>{dlg.close();advancedSection="entries";showAdvancedSection();scrollTo(0,0);},"primary"):'');
+  }
   if(a.kind!=="cash_shortfall")return '<p>'+E(advancedActionText(a))+'</p>';
   const p=result.periods.find(x=>x.key===a.month);
   if(!p)return '<p>'+E(advancedActionText(a))+'</p>';
@@ -2331,23 +2877,51 @@ function advancedActionDetails(a,result){
   });
   return '<article class="plan-piece">'+row("Saldo inicial do mês",money(p.openingCash))+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo final previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+row("Possível falta",money(a.amount))+row("Quando",lowDate?E(isoDateBR(lowDate)):"Já no início do mês")+'</article><p>O saldo inicial inclui os meses anteriores. A falta cobre o menor saldo negativo, não necessariamente o saldo final. Salário automático previsto pela data habitual identificada no histórico; pagamentos no mesmo dia são considerados primeiro.</p><details class="advanced-range"><summary>Ver cálculo por movimentação ('+lines.length+')</summary>'+lines.join("")+'</details>';
 }
-function advancedActions(result){
+function advancedActions(result,state){
   return '<h3>O que merece atenção</h3>'+(result.actions.length?result.actions.map(a=>{
     const label=({cash_shortfall:"Possível falta · "+advancedMonthLabel(a.month),unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado",budget_exceeded:"Limite · "+(a.category?catPT(a.category):""),installment_ending:"Última parcela · "+advancedMonthLabel(a.month)})[a.kind]||"Revisar previsão";
-    return btn(label,()=>modal(label,advancedActionDetails(a,result)),"advanced-alert").replace('</button>','<b>'+E(a.amount==null?"":money(a.amount))+'</b><span aria-hidden="true">›</span></button>');
+    return btn(E(label),()=>modal(E(label),advancedActionDetails(a,result,state)),"advanced-alert").replace('</button>','<b>'+E(a.amount==null?"":money(a.amount))+'</b><span aria-hidden="true">›</span></button>');
   }).join(""):'<p>Sem alertas</p>');
 }
-function advancedReport(state,result){
+function advancedReport(state,result,budget,insights){
   const labels=new Map(state.entities.map(e=>[e.id,e.payload.label||""]));
   const fmt=n=>n==null?"A conferir":money(n);
   const cell=x=>'<td>'+E(x)+'</td>';
   const table=(headers,rows)=>'<table><thead><tr>'+headers.map(x=>'<th>'+E(x)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(cell).join("")+'</tr>').join("")+'</tbody></table>';
   const title=advancedScenario?labels.get(advancedScenario):"Plano atual";
+  const b=budget||AmoraPlanning.budgetProfile(D,null,state,D.s["split:house"]||null);
+  const ins=insights||AmoraPlanning.buildInsights(D,null,result,b,b.houseSplit);
+  const execHtml='<h2>Resumo executivo</h2>'+table(["Indicador","Valor"],[
+    ["Salário identificado",result.salary?fmt(result.salary.wage)+" (dia "+result.salary.day+")":"Não identificado"],
+    ["Custo mensal regular (com parcelas)",fmt(b.totalWithInstallments)],
+    ["Custo mensal regular (sem parcelas)",fmt(b.totalWithoutInstallments)],
+    ["Sobra regular estimada",fmt(b.freeWithInstallments)]
+  ]);
+  const houseHtml=b.houseSplit&&b.houseSplit.items.length
+    ? '<h2>Rateio da casa</h2>'+table(["Conta","Modo","Sua parte","Outra parte","Observação"],
+        b.houseSplit.items.map(it=>[it.label,it.mode==="already_partial"?"Só sua parte":"Integral",fmt(it.personal),it.otherPart==null?"—":fmt(it.otherPart),it.note]))
+    : '';
+  const budgetHtml=b.monthsAnalyzed
+    ? '<h2>Orçamento mensal regular ('+b.monthsAnalyzed+' meses fechados)</h2>'+table(["Bloco","Média mensal"],[
+        ["Débito e contas fixas",fmt(b.debitSubtotal)],
+        ["Crédito fixo e assinaturas",fmt(b.creditFixedSubtotal)],
+        ["Variáveis habituais",fmt(b.variableSubtotal)],
+        ["Parcelas temporárias ativas",fmt(b.installmentsSubtotal)],
+        ["Total com parcelas",fmt(b.totalWithInstallments)],
+        ["Total sem parcelas",fmt(b.totalWithoutInstallments)]
+      ])
+    : '';
+  const reliefHtml=ins.installmentRelief.length
+    ? '<h2>Alívio automático de parcelas</h2>'+table(["Alívio a partir de","Compras","Valor liberado/mês"],
+        ins.installmentRelief.map(r=>[advancedMonthLabel(r.reliefMonth),String(r.items.length),fmt(r.totalRelief)]))
+    : '';
   const body='<h1>Amora · Planejamento financeiro</h1><p>'+E(title)+' · '+E(advancedMode==='central'?'Provável':advancedMode==='conservative'?'Cauteloso':'Favorável')+' · '+result.horizon+' meses</p><p>Gerado em '+E(D.today)+' · Saldo de referência: '+E(result.asof||"Não disponível")+'</p>'+
+    execHtml+houseHtml+budgetHtml+
     '<h2>Projeção mensal</h2>'+table(["Mês","Saldo inicial","Receitas","Pagamentos","Saldo final","Menor saldo"],result.periods.map(p=>[p.key,fmt(p.openingCash),fmt(p.expectedInflows),fmt(p.obligations),fmt(p.closingCash),fmt(p.minimumCash)]))+
     '<h2>Receitas e compromissos previstos</h2>'+table(["Data","Descrição","Tipo","Valor"],result.periods.flatMap(p=>p.events.map(e=>[e.date,labels.get(e.sourceRefs[0])|| (e.provenance==="bank"?"Movimentação bancária prevista":"Previsão automática"),e.direction==="in"?"Receita":"Pagamento",fmt(e.amount)])))+
     '<h2>Divisão de despesas</h2>'+table(["Compromisso","Sua parte","Pagamento","Reembolso"],result.splits.map(s=>[labels.get(s.occurrenceId.slice(0,-11))||"Despesa compartilhada",fmt(s.personal),fmt(s.disbursement),fmt(s.refund)]))+
     '<h2>Destinações</h2>'+table(["Receita","Compromisso","Reservado","Falta"],result.allocations.map(a=>[labels.get(a.sourceRef)||"Receita",labels.get(a.targetRef)||"Compromisso",fmt(a.assigned),fmt(a.shortfall)]))+
+    reliefHtml+
     '<h2>O que merece atenção</h2>'+result.actions.map(a=>'<p>'+E(advancedActionText(a))+'</p>').join('')+'<h2>Limitações</h2><p>Valores estimados, não garantidos. Destinações são virtuais. Movimentações já refletidas no saldo não são somadas novamente. '+(result.warnings.length?"Existem dados pendentes de revisão.":"")+'</p>';
   const w=window.open("","_blank");
   if(!w)return alert("Permita abrir uma nova janela para imprimir o relatório.");

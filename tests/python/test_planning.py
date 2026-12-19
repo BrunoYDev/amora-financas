@@ -182,3 +182,43 @@ class Planning(unittest.TestCase):
         self.assertEqual(planning.fingerprint(row),planning.fingerprint(dict(row,name="Loja atualizada")))
         for key,value in (("billId","c"),("part","2/3"),("a",-101),("status","pendente")):
             self.assertNotEqual(planning.fingerprint(row),planning.fingerprint(dict(row,**{key:value})))
+
+    def test_house_split_setting_validation_and_persistence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app.init(tmp)
+            try:
+                valid=dict(
+                    mode="proportional",
+                    selfBps=4200,
+                    payer="self",
+                    otherLabel="Parceiro",
+                    otherIncome=500000,
+                    selfIncomeEstimate=None,
+                    overrides={"cat:electricity":dict(included=True,mode="full",payer="self")},
+                    extraItems=[dict(id="rent1",label="Aluguel",amount=180000,mode="already_partial",payer="other")],
+                )
+                app.action(dict(op="set",values={"split:house":valid}))
+                state=app.action(dict(op="state"))
+                self.assertEqual(state["s"]["split:house"]["mode"],"proportional")
+                self.assertEqual(state["s"]["split:house"]["selfBps"],4200)
+                self.assertEqual(state["s"]["split:house"]["extraItems"][0]["mode"],"already_partial")
+                # Reject invalid payloads
+                for bad in (
+                    dict(valid,mode="invalid"),
+                    dict(valid,selfBps=10001),
+                    dict(valid,otherIncome=-100),
+                    dict(valid,extra="unexpected_field"),
+                    dict(valid,overrides={"k":dict(mode="bad_mode")}),
+                    dict(valid,overrides={"badkey":dict(included=True)}),
+                    dict(valid,otherLabel=" " * 61),
+                ):
+                    with self.assertRaises(ValueError):
+                        app.action(dict(op="set",values={"split:house":bad}))
+                # Reject arbitrary split:* keys even with None value
+                with self.assertRaises(ValueError):
+                    app.action(dict(op="set",values={"split:arbitrary":None}))
+                # Clear persisted rule
+                app.action(dict(op="set",values={"split:house":None}))
+                self.assertIsNone(app.action(dict(op="state"))["s"].get("split:house"))
+            finally:
+                app.db.close()

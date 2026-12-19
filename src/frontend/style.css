@@ -331,3 +331,39 @@ dialog .glossary-item b{color:var(--leaf);font-weight:750}
 #advanced-projection .pay-dots{gap:2px;flex-wrap:wrap}
 #advanced-projection .pay-dots button{width:24px;min-height:32px}
 #advanced-projection .deck-month{text-transform:capitalize}
+.advanced-note{margin:8px 0;font-size:13px;line-height:1.48;color:var(--soft)}
+.advanced-subtotal{margin:10px 0 4px;padding-top:10px;border-top:1px solid var(--edge)}
+.sub-meta{color:var(--soft);font-size:12px;font-weight:400}
+.plan-piece h4{margin:12px 0 6px;font-size:13.5px;color:var(--leaf)}
+.opp-item{padding:8px 0;border-top:1px solid var(--edge)}
+.opp-item:first-child{border-top:0;padding-top:2px}
+.sim-tabs,.house-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:10px 0 12px}
+.sim-tabs button,.house-modes button{min-width:0;padding:9px 6px;font-size:13px;white-space:normal}
+.sim-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.sim-chip{font-size:12px;padding:6px 10px;min-height:34px;border-radius:999px;background:var(--chip);color:var(--ink)}
+.sim-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.sim-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sim-grid-2 label,.sim-grid-3 label,.sim-grid-2 input,.sim-grid-3 input{min-width:0;max-width:100%;box-sizing:border-box}
+.sim-output{margin-top:12px;padding-top:10px;border-top:1px solid var(--edge)}
+.sim-verdict{padding:10px 12px;border-radius:16px;background:var(--chip);border:1px solid var(--rim);margin-bottom:10px}
+.sim-verdict strong{display:block;font-size:15px;color:var(--leaf)}
+.sim-verdict p{margin:4px 0 0;font-size:13px;line-height:1.45}
+.sim-verdict.is-shortfall strong{color:#b3263d}
+body.dark .sim-verdict.is-shortfall strong{color:#ff8496}
+.sim-tiers{display:grid;gap:8px;margin-top:8px}
+.sim-tier{padding:10px 12px;border-radius:16px;background:var(--chip);border:1px solid var(--rim)}
+.sim-tier strong{display:block;font-size:14.5px;margin-bottom:4px;color:var(--leaf)}
+[data-sim-panel][hidden],#sim-inst-wrap[hidden],#house-slider-box[hidden]{display:none!important}
+.house-item{padding:10px 0;border-top:1px solid var(--edge)}
+.house-item:first-child{border-top:0}
+.house-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.house-check{display:flex;align-items:center;gap:8px;margin:0;flex:1;min-width:0;font-size:14px;font-weight:600}
+.house-check input{width:auto;margin:0;flex:0 0 auto}
+.house-check span{overflow-wrap:anywhere}
+.house-item-opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:6px}
+.house-item-opts select{min-width:0;max-width:100%;font-size:12.5px;padding:7px 8px}
+.house-compare{display:grid;gap:8px;margin:12px 0}
+.house-col{padding:12px;border-radius:16px;background:var(--chip);border:1px solid var(--edge)}
+.house-col.is-active{border-color:var(--leaf);box-shadow:inset 0 0 0 1px var(--leaf)}
+.house-col strong{display:block;font-size:14px;color:var(--leaf);margin-bottom:6px}
+@media (max-width:400px){.sim-grid-3{grid-template-columns:1fr}.house-item-opts{grid-template-columns:1fr}}

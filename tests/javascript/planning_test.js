@@ -197,3 +197,123 @@ assert.equal(janSalary.date,"2027-01-01");assert.equal(janSalary.amount,250000);
 const pixSalary={...dayOneData,rows:[0,1,2].map((i)=>({...received,id:"pix"+i,date:["2026-12-01","2026-11-03","2026-10-01"][i],kind:"Pix",a:250000,name:"Empresa"}))};
 assert.equal(project(pixSalary,{entities:[],links:[]},{horizon:2}).salary.wage,250000);
 assert.equal(project(pixSalary,{entities:[],links:[]},{horizon:2}).periods[1].events.find(e=>e.id==="salary:2027-01").date,"2027-01-01");
+
+// AMORA-014: Month-boundary payroll + 13th salary separation + no duplicate phantom salary
+const {
+  analyzeSalary, budgetProfile, buildHouseholdItems, householdSplitPreview,
+  simulateWhatIf, buildInsights, buildAssistantContext, evaluateQuickQuestion
+} = require("../../src/frontend/planning.js");
+
+const boundaryRows = [
+  {id:"s1",a:400000,kind:"Salário",operation:"FOLHA_PAGAMENTO",date:"2026-08-31",status:"confirmado",account:"Conta",name:"Folha"},
+  {id:"s2",a:400000,kind:"Salário",operation:"FOLHA_PAGAMENTO",date:"2026-10-01",status:"confirmado",account:"Conta",name:"Folha"},
+  {id:"s3",a:400000,kind:"Salário",operation:"FOLHA_PAGAMENTO",date:"2026-10-30",status:"confirmado",account:"Conta",name:"Folha"},
+  {id:"s4",a:400000,kind:"Salário",operation:"FOLHA_PAGAMENTO",date:"2026-11-30",status:"confirmado",account:"Conta",name:"Folha"},
+  {id:"s13",a:200000,kind:"Salário",operation:"FOLHA_PAGAMENTO",date:"2026-11-28",status:"confirmado",account:"Conta",name:"Adiantamento 13"}
+];
+const boundaryData = {today:"2026-12-02",rows:boundaryRows,s:{bankSnapshot:{asof:"2026-12-02",accounts:[{name:"Conta",balance:500000}]}}};
+const boundaryProj = project(boundaryData,{entities:[],links:[]},{horizon:3});
+assert.equal(boundaryProj.salary.wage,400000);
+assert.equal(boundaryProj.salary.explicit,true);
+assert.equal(boundaryProj.extraordinaryIncomes.length,1);
+assert.equal(boundaryProj.extraordinaryIncomes[0].amount,200000);
+// Salary for Dec already landed on 2026-11-30; must NOT inject a duplicate salary in Dec!
+assert.ok(!boundaryProj.periods[0].events.some(e=>e.id==="salary:2026-12"));
+assert.equal(boundaryProj.periods[1].events.find(e=>e.id==="salary:2027-01").amount,400000);
+assert.equal(boundaryProj.periods[1].events.find(e=>e.id==="salary:2027-01").date,"2027-01-01");
+
+// AMORA-014: budgetProfile (closed months only, excludes installments from recurring credit, reads CONVENIO/BOLETO safely)
+const profileRows = [
+  ...boundaryRows,
+  {id:"en1",a:-18000,kind:"Revisar",operation:"CONVENIO_ARRECADACAO",cat:"Electricity",date:"2026-09-10",status:"confirmado",account:"Conta",name:"Energia"},
+  {id:"en2",a:-19000,kind:"Revisar",operation:"CONVENIO_ARRECADACAO",cat:"Electricity",date:"2026-10-10",status:"confirmado",account:"Conta",name:"Energia"},
+  {id:"en3",a:-20000,kind:"Revisar",operation:"CONVENIO_ARRECADACAO",cat:"Electricity",date:"2026-11-10",status:"confirmado",account:"Conta",name:"Energia"},
+  {id:"bol-fat1",a:-150000,kind:"Revisar",operation:"BOLETO",cat:"Credit card payment",date:"2026-10-15",status:"confirmado",account:"Conta",name:"Pagamento fatura"},
+  {id:"bol-fat2",a:-155000,kind:"Pagamento",operation:"BOLETO",cat:"Credit card payment",date:"2026-11-15",status:"confirmado",account:"Conta",name:"Pagamento fatura"},
+  {id:"sub1",a:-5000,card:true,kind:"Compra",cat:"Digital services",date:"2026-09-05",status:"confirmado",account:"Cartao",name:"StreamApp"},
+  {id:"sub2",a:-5000,card:true,kind:"Compra",cat:"Digital services",date:"2026-10-05",status:"confirmado",account:"Cartao",name:"StreamApp"},
+  {id:"sub3",a:-5000,card:true,kind:"Compra",cat:"Digital services",date:"2026-11-05",status:"confirmado",account:"Cartao",name:"StreamApp"},
+  {id:"inst1",a:-30000,card:true,kind:"Parcela",part:"2/3",cat:"Shopping",date:"2026-11-08",purchaseDate:"2026-10-08",status:"confirmado",account:"Cartao",name:"Loja Teste"},
+  {id:"inst2",a:-30000,card:true,kind:"Parcela",part:"3/3",cat:"Shopping",date:"2026-12-08",purchaseDate:"2026-10-08",status:"confirmado",account:"Cartao",name:"Loja Teste",billId:"b1"},
+  {id:"caf1",a:-2000,card:true,kind:"Compra",cat:"Eating out",date:"2026-10-04",status:"confirmado",account:"Cartao",name:"Padaria Central"},
+  {id:"caf2",a:-2000,card:true,kind:"Compra",cat:"Eating out",date:"2026-10-14",status:"confirmado",account:"Cartao",name:"Padaria Central"},
+  {id:"caf3",a:-2000,card:true,kind:"Compra",cat:"Eating out",date:"2026-10-24",status:"confirmado",account:"Cartao",name:"Padaria Central"},
+  {id:"caf4",a:-2000,card:true,kind:"Compra",cat:"Eating out",date:"2026-11-04",status:"confirmado",account:"Cartao",name:"Padaria Central"},
+  {id:"caf5",a:-2000,card:true,kind:"Compra",cat:"Eating out",date:"2026-11-14",status:"confirmado",account:"Cartao",name:"Padaria Central"},
+  {id:"caf6",a:-2000,card:true,kind:"Compra",cat:"Eating out",date:"2026-11-24",status:"confirmado",account:"Cartao",name:"Padaria Central"},
+  // Partial current month row must NOT distort closed-month averages
+  {id:"cur-big",a:-99900,card:true,kind:"Compra",cat:"Eating out",date:"2026-12-01",status:"confirmado",account:"Cartao",name:"Jantar Pontual"}
+];
+const profileData = {
+  today:"2026-12-02",
+  rows:profileRows,
+  s:{bankSnapshot:{asof:"2026-12-02",accounts:[
+    {name:"Conta",balance:500000},
+    {name:"Cartao",card:true,bills:[{id:"b1",close:"2026-12-10",due:"2026-12-20",remaining:30000}]}
+  ]}}
+};
+const profile = budgetProfile(profileData, null, {entities:[],links:[]}, null);
+assert.ok(profile.monthsAnalyzed >= 3);
+assert.ok(profile.debitItems.some(d=>d.cat==="Electricity"));
+assert.ok(!profile.debitItems.some(d=>d.cat==="Credit card payment"));
+assert.ok(profile.creditFixedItems.some(s=>s.label==="StreamApp"));
+assert.ok(!profile.creditFixedItems.some(s=>s.label==="Loja Teste"));
+assert.ok(profile.activeInstallments.some(x=>x.purchaseName==="Loja Teste" && x.reliefMonth==="2027-01"));
+assert.ok(profile.totalWithInstallments > profile.totalWithoutInstallments);
+assert.equal(profile.frequentMerchants[0].label, "Padaria Central");
+assert.equal(profile.frequentMerchants[0].avgTicket, 2000);
+
+// AMORA-014: householdSplitPreview (exact centavos, already_partial never redivided, proportional gating)
+const hItems = [
+  {key:"a",label:"Aluguel",amount:100001,included:true,mode:"full",payer:"self"},
+  {key:"b",label:"Luz",amount:25000,included:true,mode:"already_partial",payer:"self"}
+];
+const hNoOther = householdSplitPreview(hItems,{mode:"proportional",selfIncome:400000,otherIncome:null});
+assert.equal(hNoOther.proportionalAvailable,false);
+assert.equal(hNoOther.proportionalReason,"other_income_missing");
+const hProp = householdSplitPreview(hItems,{mode:"proportional",selfIncome:400000,otherIncome:600000});
+assert.equal(hProp.proportionalAvailable,true);
+assert.equal(hProp.targetSelfBps,4000);
+assert.equal(hProp.items[0].personal + hProp.items[0].otherPart, 100001);
+assert.equal(hProp.items[1].personal, 25000);
+assert.equal(hProp.items[1].otherPart, null);
+assert.equal(hProp.items[1].redivided, false);
+assert.ok(hProp.monthlySavingsVs50 > 0);
+
+// AMORA-014: simulateWhatIf strict null-safety + 3 modes
+const unknownProj = {periods:[{key:"2026-12",openingCash:null,closingCash:null,minimumCash:null,budgetDiff:null}]};
+const simNull = simulateWhatIf(unknownProj,{kind:"one_time_purchase",amount:10000,method:"debit"});
+assert.equal(simNull.known,false);
+assert.equal(simNull.verdict,"unknown");
+assert.equal(simNull.impactByMonth[0].closingCash,null);
+const simShortHorizon = simulateWhatIf({periods:[{key:"2026-12",openingCash:500000,closingCash:400000,minimumCash:400000,budgetDiff:0}]},{kind:"one_time_purchase",amount:10000,method:"credit",installments:3});
+assert.equal(simShortHorizon.verdict,"unknown");
+assert.equal(simShortHorizon.reason,"horizon_too_short");
+
+const okProj = project(profileData,{entities:[],links:[]},{horizon:3});
+const simFreq = simulateWhatIf(okProj,{kind:"frequent_expense",label:"Padaria",remainingVisitsThisMonth:5,monthlyVisitsNext:10,ticketOptions:[1500,2000,2500]});
+assert.equal(simFreq.known,true);
+assert.equal(simFreq.tiers.length,3);
+assert.equal(simFreq.tiers[1].totalCost2Months,30000);
+
+const simExtra = simulateWhatIf(okProj,{kind:"extra_income",extraAmount:100000,alreadyInBalance:false,deductPurchase:30000});
+assert.equal(simExtra.known,true);
+assert.equal(simExtra.verdict,"ok");
+
+// AMORA-014: buildInsights + buildAssistantContext PII allowlist + evaluateQuickQuestion
+const insights = buildInsights(profileData, null, okProj, profile, null);
+assert.ok(insights.installmentRelief.some(r=>r.reliefMonth==="2027-01" && r.totalRelief===30000));
+
+const piiData = {
+  ...profileData,
+  rows:[...profileData.rows,{id:"pluggy:secret-acc:999",a:-1200,kind:"Pix",date:"2026-11-12",status:"confirmado",account:"Conta",name:"NOME PRIVADO REAL",contact:"cpf-hash-secret",description:"DESCRICAO PRIVADA"}]
+};
+const ctx = buildAssistantContext(piiData,{entities:[],links:[]},{horizon:3});
+const ctxStr = JSON.stringify(ctx);
+assert.ok(!ctxStr.includes("pluggy:"));
+assert.ok(!ctxStr.includes("NOME PRIVADO REAL"));
+assert.ok(!ctxStr.includes("cpf-hash-secret"));
+assert.ok(!ctxStr.includes("DESCRICAO PRIVADA"));
+const qAns = evaluateQuickQuestion({kind:"can_i_spend",amount:50000,method:"debit"},ctx);
+assert.equal(qAns.verdict,"ok");
+console.log("AMORA-014 automatic planning, split, simulator and AI seam OK");

@@ -170,7 +170,7 @@ const view=engine.model(data,data.today.slice(0,7));
 const row=movement?view.all.find(x=>x.id===movement):null;
 const item=row&&view.installmentByRow.get(row.id);
 const group=item&&view.installmentGroupMap.get(item.groupId);
-process.stdout.write(JSON.stringify({salary:planning.salaryBasis(data),group:group&&!group.ambiguous&&!group.cancelled&&!group.cancelReview?{total:group.totalCost,label:group.person,date:group.purchaseDate||group.firstRealDate,category:row.cat,account:row.account,ids:group.items.filter(i=>i.row).map(i=>i.row.id)}:null,row:row?{ownTransfer:!!row.ownTransfer,ownTransferReview:!!row.ownTransferReview,invalidCard:!!(row.cancelledInstallment||row.cancelReview||row.supersededBy)}:null}));
+process.stdout.write(JSON.stringify({salary:planning.salaryBasis(data,view),group:group&&!group.ambiguous&&!group.cancelled&&!group.cancelReview?{total:group.totalCost,label:group.person,date:group.purchaseDate||group.firstRealDate,category:row.cat,account:row.account,ids:group.items.filter(i=>i.row).map(i=>i.row.id)}:null,row:row?{ownTransfer:!!row.ownTransfer,ownTransferReview:!!row.ownTransferReview,invalidCard:!!(row.cancelledInstallment||row.cancelReview||row.supersededBy)}:null}));
 """
     try:
         result=subprocess.run(["node","-e",script,str(web)],input=json.dumps(dict(data=bank_state(),movement=movement)),text=True,capture_output=True,timeout=10,check=True)
