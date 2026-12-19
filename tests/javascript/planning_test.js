@@ -183,3 +183,6 @@ const extended=project(distantData,{entities:[external],links:[]},{horizon:1,ext
 assert.equal(extended.candidateAmounts[distantPix.id],20000);
 assert.equal(extended.ambiguous,true);
 assert.ok(!project(distantData,{entities:[external],links:[{...externalLink,movementId:distantPix.id}]},{horizon:1,extendedMatching:true}).suggestions.some(s=>s.candidates.includes(distantPix.id)));
+
+const unlinkedImport=project({...billedData,rows:[installmentPurchase]},{entities:[imported],links:[]},{horizon:3});
+assert.deepEqual(unlinkedImport.periods.map(p=>p.obligations),[10000,10000,10000]);

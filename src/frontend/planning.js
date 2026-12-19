@@ -117,6 +117,15 @@ function project(data,state={entities:[],links:[]},options={}){
     }
     if(!row.card)confirmedFlows.push({id:l.id,date:row.date,amount:l.amount,direction:l.role==="payment"?"out":"in",sourceRefs:[l.entityId,l.movementId]});
   }
+  // Imported provenance survives unlinking; it is not a new confirmed payment.
+  for(const e of entities.filter(e=>e.payload.purchaseRef)){
+    const p=e.payload,item=current.installmentByRow.get(p.purchaseRef);
+    const group=item&&current.installmentGroupMap.get(item.groupId);
+    if(!group||group.ambiguous||group.cancelReview||group.cancelled||group.totalCost!==p.amountRange.typical||group.account!==p.cardRef||(group.purchaseDate||group.firstRealDate)!==p.dueDate)continue;
+    if(!groupOwners.has(group.id))groupOwners.set(group.id,new Set());
+    groupOwners.get(group.id).add(e.id);
+    if(!groupAnchors.has(e.id))groupAnchors.set(e.id,[{group,item,nominal:p.dueDate}]);
+  }
   const replaced=new Set(), shared=new Map(), splits=[];
   for(const e of entities.filter(e=>e.kind==="sharedExpense")){
     if(!entities.some(x=>x.id===e.payload.commitmentRef&&x.kind==="commitment")){warnings.push("shared_target_missing:"+e.id);continue;}

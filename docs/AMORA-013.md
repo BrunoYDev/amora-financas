@@ -132,3 +132,6 @@ Na leitura do planejamento, o backend recalcula o total do grupo importado usand
 
 ### Busca ampliada de conciliação
 Busca opcional em todo o extrato local para valores exatos de movimentações não cartão, mantendo os filtros de elegibilidade e revisão explícita para datas distantes. Não consulta Pluggy. Testes cobrem pagamento anterior a 30 dias e exclusão de valor já vinculado. Cache PWA 47.
+
+### Proveniência após desvinculação
+Compras importadas preservam a referência ao grupo bancário mesmo sem vínculo confirmado. Cobertura exige grupo único e evidência de fatura ou parcela projetada; não presume quitação histórica. Teste cobre três parcelas sem duplicar compromisso após desvinculação. Cache 48.
