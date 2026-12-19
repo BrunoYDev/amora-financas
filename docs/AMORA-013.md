@@ -111,3 +111,6 @@ Botão Usar compra parcelada seleciona grupo existente, sem campos de valor/data
 
 ## Compras parceladas de meses anteriores
 Compromisso único com âncora válida de grupo anterior ao mês atual passa pela mesma cobertura do motor de parcelas, sem exigir nova compra ou recorrência. Teste de compra de novembro com primeira fatura liquidada e duas parcelas futuras verifica R$100 em dezembro e janeiro, zero em fevereiro e ausência de alerta indevido. Cobertura incompleta mantém revisão e valor desconhecido em vez de lançar saldo residual como cobrança certa. Faturas antigas ausentes do snapshot continuam pendentes de revalidação; reembolsos antigos ainda serão tratados no bloco de conciliação parcial. Cache 41.
+
+## Cartão de terceiros
+Novo método externalCard representa obrigação pessoal externa, sem criar conta/fatura fictícia. Usa vencimento e valor estimados declarados, recorrência opcional; Pix confirmado pode liquidar obrigação sem duplicar saída. Cartão próprio continua exigindo vínculo de cartão correspondente. Teste JS de previsão e liquidação aprovado; 28 Python e Chromium aprovados. Interface específica e teste backend dedicado ainda pendentes. Cache 42.

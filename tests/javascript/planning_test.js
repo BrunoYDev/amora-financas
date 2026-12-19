@@ -141,3 +141,12 @@ const oldLink={...cardLink,occurrenceId:oldCommitment.id+":2026-11-01"};
 const oldResult=project(oldData,{entities:[oldCommitment],links:[oldLink]},{horizon:3});
 assert.deepEqual(oldResult.periods.map(p=>p.obligations),[10000,10000,0]);
 assert.ok(!oldResult.warnings.some(w=>w.startsWith("past_occurrence_unreconciled")));
+
+const external={...cardExpense,payload:{...cardExpense.payload,paymentMethod:"externalCard",cardRef:undefined,dueDate:"2026-12-20",amountRange:range(20000,20000,20000)}};
+const externalData={...billedData,rows:[]};
+const externalResult=project(externalData,{entities:[external],links:[]},{horizon:1});
+assert.equal(externalResult.periods[0].events.find(e=>e.id===external.id+":2026-12-20").amount,20000);
+const externalPix={id:"external-pix",a:-20000,kind:"Pix",date:"2026-12-01",status:"confirmado",account:"Conta",name:"Pessoa"};
+const externalLink={...cardLink,occurrenceId:external.id+":2026-12-20",movementId:externalPix.id,amount:20000};
+const externalPaid=project({...externalData,rows:[externalPix]},{entities:[external],links:[externalLink]},{horizon:1});
+assert.ok(!externalPaid.periods[0].events.some(e=>e.id===externalLink.occurrenceId));

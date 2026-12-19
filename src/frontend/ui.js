@@ -2178,8 +2178,8 @@ function advancedForm(kind,entity){
     '<label>Data prevista<input type="date" name="date" required value="'+E(p.expectedDate||p.dueDate||r?.startDate||D.today)+'"></label>'+
     sel("repeat","Frequência",[["once","Uma vez"],["monthly","Mensal"]],r?"monthly":"once")+
     (income?sel("certainty","Certeza",[["expected","Esperada"],["uncertain","Incerta"]],p.certainty||"uncertain"):
-      sel("paymentMethod","Pagamento",[["cash","Conta / Pix / débito"],["unknown","Ainda não sei"],["card","Cartão"]],p.paymentMethod||"cash")+
-      sel("cardRef","Cartão (se aplicável)",[["","Escolha"],...(D.s.bankSnapshot?.accounts||[]).filter(a=>a.card).map(a=>[a.name,a.name])],p.cardRef||"")),
+      sel("paymentMethod","Pagamento",[["cash","Conta / Pix / débito"],["unknown","Ainda não sei"],["card","Meu cartão"],["externalCard","Cartão de outra pessoa"]],p.paymentMethod||"cash")+
+      sel("cardRef","Meu cartão (se aplicável)",[["","Escolha"],...(D.s.bankSnapshot?.accounts||[]).filter(a=>a.card).map(a=>[a.name,a.name])],p.cardRef||"")),
     async f=>{
       try{
         const amountRange={min:pos(f.min),typical:pos(f.typical),max:pos(f.max)};

@@ -82,7 +82,7 @@ def validate(kind,p):
     elif kind=="commitment":
         fields(p,("label","category","amountRange","paymentMethod"),("dueDate","recurrence","legacyPlanKey","cardRef"))
         label(p["category"])
-        require(p["paymentMethod"] in ("cash","card","unknown"))
+        require(p["paymentMethod"] in ("cash","card","unknown","externalCard"))
         schedule(p,"dueDate")
         for k in ("legacyPlanKey","cardRef"):
             if k in p: label(p[k])

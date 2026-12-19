@@ -98,7 +98,7 @@ function project(data,state={entities:[],links:[]},options={}){
     const cardKnown=!row?.card||(data.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===row.account&&row.billId&&a.bills?.some(b=>b.id===row.billId&&Number.isSafeInteger(b.remaining)&&b.remaining>=0));
     const cardShareValid=!row?.card||!share||share.payload.payerId===share.payload.selfId;
 
-    if(!row||!entity||!validOccurrence||!validRole||!cardKnown||!cardShareValid||row.status!=="confirmado"||(row.card&&(l.role!=="payment"||entity.payload.paymentMethod!=="card"||entity.payload.cardRef!==row.account||row.cancelledInstallment||row.cancelReview||row.supersededBy))||row.ownTransfer||row.ownTransferReview||row.neutral||["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)||row.date>data.today||
+    if(!row||!entity||!validOccurrence||!validRole||!cardKnown||!cardShareValid||row.status!=="confirmado"||(row.card&&(l.role!=="payment"||entity.payload.paymentMethod!=="card"||entity.payload.cardRef!==row.account||row.cancelledInstallment||row.cancelReview||row.supersededBy))||(!row.card&&l.role==="payment"&&entity.payload.paymentMethod==="card")||row.ownTransfer||row.ownTransferReview||row.neutral||["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)||row.date>data.today||
       (l.role!=="payment"?row.a<=0:row.a>=0)||total>Math.abs(row.a)||l.status!=="confirmed"){
       warnings.push("link_requires_review:"+l.id);balance=null;continue;
     }
