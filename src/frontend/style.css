@@ -322,3 +322,12 @@ dialog .glossary-item b{color:var(--leaf);font-weight:750}
 .advanced-month .row{gap:10px}
 
 .advanced-range{padding:10px 0}.advanced-range summary{cursor:pointer;font-size:14px}.advanced-range[open] summary{margin-bottom:10px} #advanced-card-field[hidden]{display:none!important}
+
+#advanced-projection{margin-top:14px;min-width:0}
+#advanced-projection .pay-slide{padding:4px 5px 10px}
+#advanced-projection .deck-card{height:100%;box-sizing:border-box}
+.advanced-alert{display:flex;width:100%;align-items:center;text-align:left;gap:10px;margin:7px 0;white-space:normal}
+.advanced-alert b{margin-left:auto;white-space:nowrap}
+#advanced-projection .pay-dots{gap:2px;flex-wrap:wrap}
+#advanced-projection .pay-dots button{width:24px;min-height:32px}
+#advanced-projection .deck-month{text-transform:capitalize}

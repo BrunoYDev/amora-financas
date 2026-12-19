@@ -1684,10 +1684,10 @@ function paymentDeck(periods){
     '<div class="pay-dots">'+periods.map((p,i)=>'<button type="button" aria-label="'+
       E(periodName(p.key))+'" aria-pressed="'+(i===0)+'"></button>').join("")+'</div></div>';
 }
-function bindPayments(){
-  const track=$("#payment-card .pay-track");
+function bindPayments(id="payment-card"){
+  const track=$("#"+id+" .pay-track");
   if(!track)return;
-  const dots=[...document.querySelectorAll("#payment-card .pay-dots button")];
+  const dots=[...document.querySelectorAll("#"+id+" .pay-dots button")];
   let active=0;
   const select=i=>{
     active=Math.max(0,Math.min(i,dots.length-1));
@@ -1701,7 +1701,7 @@ function bindPayments(){
   select(0);
   dots.forEach((b,i)=>b.onclick=()=>move(i));
   track.onscroll=()=>{if(track.clientWidth)select(Math.round(track.scrollLeft/track.clientWidth));};
-  $("#payment-card").onkeydown=e=>{
+  $("#"+id).onkeydown=e=>{
     const i=({ArrowLeft:active-1,ArrowRight:active+1,Home:0,End:dots.length-1})[e.key];
     if(i==null)return;
     e.preventDefault();
@@ -2147,12 +2147,16 @@ async function loadAdvanced(){
       '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
       helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
       (result.warnings.length?'<p>Dados a conferir</p>':"")+
-      advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + result.periods.map(p=>'<article class="plan-piece advanced-month"><strong>'+E(p.month||p.key)+'</strong><div class="advanced-balance"><span>Saldo previsto no fim do mês</span><b>'+E(money(p.closingCash))+'</b></div>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Menor saldo",money(p.minimumCash))+'</article>').join("")+
+      advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
       '</section><section data-advanced-section="entries"><h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+(e.payload.purchaseRef?"":btn("Editar",()=>advancedForm(e.kind,e)))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
       '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+btn("Usar compra parcelada",()=>importPurchase(state))+'</div></section><section data-advanced-section="details">'+advancedExtras(state,result)+'</section>';
     showAdvancedSection();
+    bindPayments("advanced-projection");
     $("#advanced-horizon").onchange=e=>{advancedHorizon=Number(e.target.value);loadAdvanced();};
   }catch(err){if(page===7&&request===advancedRequest)$("#advanced-content").textContent="Não foi possível carregar o planejamento. Tente abrir novamente.";}
+}
+function advancedProjectionDeck(periods){
+  return '<div id="advanced-projection"><div class="pay-track" tabindex="0" aria-label="Projeções mensais">'+periods.map((p,i)=>'<div class="pay-slide"><article class="deck-card advanced-month"><div class="deck-card-head"><strong class="deck-month">'+E(periodName(p.key))+'</strong><span class="deck-part">'+(i+1)+' / '+periods.length+'</span></div><div class="advanced-balance"><span>Saldo previsto no fim do mês</span><b>'+E(money(p.closingCash))+'</b></div>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Menor saldo",money(p.minimumCash))+'</article></div>').join("")+'</div><div class="pay-dots">'+periods.map((p,i)=>'<button type="button" aria-label="'+E(periodName(p.key))+'" aria-pressed="'+(i===0)+'"></button>').join("")+'</div></div>';
 }
 function showAdvancedSection(){
   document.querySelectorAll("[data-advanced-section]").forEach(el=>{el.hidden=el.dataset.advancedSection!==advancedSection;});
@@ -2300,8 +2304,10 @@ function advancedActionText(a){
   }
 }
 function advancedActions(result){
-  return helpHead("O que merece atenção",[["Alertas","São calculados pelo motor com os dados disponíveis. Ausência de alerta não garante saldo futuro."]])+
-    (result.actions.length?result.actions.map(a=>'<div class="row"><span>'+E(({cash_shortfall:"Possível falta · "+a.month,unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado",budget_exceeded:"Limite · "+(a.category?catPT(a.category):""),installment_ending:"Última parcela · "+a.month})[a.kind]||"Revisar previsão")+'</span><b>'+E(a.amount==null?"":money(a.amount))+'</b>'+btn("?",()=>modal("Entenda o alerta",'<p>'+E(advancedActionText(a))+'</p>'),"help-pill").replace("<button",'<button aria-label="Entender alerta"')+'</div>').join(""):'<p>Sem alertas</p>');
+  return '<h3>O que merece atenção</h3>'+(result.actions.length?result.actions.map(a=>{
+    const label=({cash_shortfall:"Possível falta · "+a.month,unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado",budget_exceeded:"Limite · "+(a.category?catPT(a.category):""),installment_ending:"Última parcela · "+a.month})[a.kind]||"Revisar previsão";
+    return btn(label,()=>modal(label,'<p>'+E(advancedActionText(a))+'</p>'),"advanced-alert").replace('</button>','<b>'+E(a.amount==null?"":money(a.amount))+'</b><span aria-hidden="true">›</span></button>');
+  }).join(""):'<p>Sem alertas</p>');
 }
 function advancedReport(state,result){
   const labels=new Map(state.entities.map(e=>[e.id,e.payload.label||""]));

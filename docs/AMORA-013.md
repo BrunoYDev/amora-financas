@@ -144,3 +144,6 @@ Valor previsto único por padrão, intervalo opcional, seletor de cartão contex
 
 ### Acabamento de conciliação e glossários
 Explicação dos três modos de projeção, busca ampliada e vínculos; identificação da movimentação e data nos vínculos existentes. Regressão Python, JavaScript e Chromium aprovada. Cache 51. Inspeção visual manual e homologação no M52 ainda pendentes.
+
+### Ajuste pós-publicação
+Alertas inteiros acionam modal de detalhes; projeções em carrossel horizontal com cartões no estilo de parcelas, indicadores e teclado. Teste Chromium navega até o mês 12. Cache 52.
