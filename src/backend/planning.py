@@ -101,6 +101,21 @@ def validate(kind,p):
         ident(p["sourceRef"]); ident(p["targetRef"])
         integer(p["amount"],1); integer(p["priority"],0,10000)
         return
+    elif kind=="scenario":
+        fields(p,("label","baseRevisionRefs","horizonMonths","overrides","assumptions"))
+        label(p["label"]); integer(p["horizonMonths"],1,12)
+        require(isinstance(p["baseRevisionRefs"],dict) and len(p["baseRevisionRefs"])<=200)
+        for ref,rev in p["baseRevisionRefs"].items(): ident(ref); integer(rev,1,2**31-1)
+        require(isinstance(p["overrides"],list) and len(p["overrides"])<=200)
+        seen=set()
+        for item in p["overrides"]:
+            fields(item,("targetRef","field","value"))
+            ref=ident(item["targetRef"]); require(ref in p["baseRevisionRefs"])
+            require(item["field"]=="amountRange" and ref not in seen)
+            seen.add(ref); amount_range(item["value"])
+        require(isinstance(p["assumptions"],list) and len(p["assumptions"])<=50)
+        for note in p["assumptions"]: label(note)
+        return
     else:
         raise ValueError("Tipo de planejamento ainda indisponível")
     label(p["label"]); amount_range(p["amountRange"])
@@ -118,6 +133,8 @@ def action(db,p):
     op=p["op"]
     if op=="planningState":
         fields(p,("op",)); return state(db)
+    if op in ("planningLink","planningUnlink"):
+        return link_action(db,p)
     if op not in ("planningSave","planningArchive"):
         raise ValueError("Operação de planejamento ainda indisponível")
     fields(p,("op","id","expectedRevision","kind","payload") if op=="planningSave" else ("op","id","expectedRevision"))
@@ -139,6 +156,10 @@ def action(db,p):
                     require(other["payload"]["commitmentRef"]!=payload["commitmentRef"])
         if kind=="allocation":
             active(payload["sourceRef"],"income"); active(payload["targetRef"],"commitment")
+        if kind=="scenario":
+            for ref,rev in payload["baseRevisionRefs"].items():
+                row=db.execute("SELECT kind,revision FROM planning_entity WHERE id=? AND archived=0",(ref,)).fetchone()
+                require(row is not None and row[0] in ("income","commitment") and row[1]==rev)
         archived=False
         if previous: require(previous["kind"]==kind)
     else:
@@ -159,3 +180,44 @@ def action(db,p):
     result=dict(id=key,kind=kind,revision=revision,payload=payload,archived=archived)
     db.execute("INSERT INTO planning_revision VALUES(?,?,?,?)",(key,revision,json.dumps(result,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
     return dict(entity=result)
+
+def link_action(db,p):
+    op=p["op"]
+    fields(p,("op","id","entityId","expectedRevision","occurrenceId","movementId","amount","role") if op=="planningLink" else ("op","id","entityId","expectedRevision"))
+    key=ident(p["id"]); ref=ident(p["entityId"]); expected=integer(p["expectedRevision"],1,2**31-2)
+    db.execute("BEGIN IMMEDIATE")
+    row=db.execute("SELECT id,kind,revision,payload,archived FROM planning_entity WHERE id=?",(ref,)).fetchone()
+    require(row is not None)
+    e=entity(row); require(not e["archived"] and e["kind"] in ("income","commitment"))
+    if e["revision"]!=expected: return dict(conflict=True,current=e)
+    if op=="planningUnlink":
+        require(db.execute("DELETE FROM planning_link WHERE id=? AND entity_id=?",(key,ref)).rowcount==1)
+    else:
+        amount=integer(p["amount"],1); role=p["role"]
+        require(role==("income" if e["kind"]=="income" else "payment"))
+        occurrence=p["occurrenceId"]; require(isinstance(occurrence,str) and occurrence.startswith(ref+":"))
+        d=occurrence[len(ref)+1:]; day(d)
+        require(not any(x["kind"]=="sharedExpense" and not x["archived"] and x["payload"]["commitmentRef"]==ref for x in state(db)["entities"]))
+        payload=e["payload"]; single=payload.get("expectedDate") or payload.get("dueDate")
+        if single: require(d==single)
+        else:
+            import calendar
+            r=payload["recurrence"]; dt=date.fromisoformat(d); start=date.fromisoformat(r["startDate"])
+            delta=(dt.year-start.year)*12+dt.month-start.month
+            require(dt>=start and delta%r["intervalMonths"]==0 and dt.day==min(r["day"],calendar.monthrange(dt.year,dt.month)[1]))
+            require(not r.get("endDate") or d<=r["endDate"])
+        require(not payload.get("endDate") or d<=payload["endDate"])
+        movement=p["movementId"]; require(isinstance(movement,str) and 0<len(movement)<=512)
+        raw=db.execute("SELECT raw,source FROM movement WHERE id=?",(movement,)).fetchone()
+        require(raw is not None and raw[1]=="pluggy")
+        tx=json.loads(raw[0]); require(tx.get("status")=="confirmado" and not tx.get("card"))
+        value=tx.get("a"); require(type(value) is int and (value>0 if role=="income" else value<0))
+        require(tx.get("kind") not in ("Fatura","Estorno","Transferência"))
+        used=db.execute("SELECT coalesce(sum(amount),0) FROM planning_link WHERE movement_id=?",(movement,)).fetchone()[0]
+        allocated=db.execute("SELECT coalesce(sum(amount),0) FROM planning_link WHERE occurrence_id=?",(occurrence,)).fetchone()[0]
+        require(used+amount<=abs(value) and allocated+amount<=payload["amountRange"]["max"])
+        db.execute("INSERT INTO planning_link VALUES(?,?,?,?,?,?,?)",(key,ref,occurrence,movement,amount,role,"confirmed"))
+    e["revision"]+=1
+    db.execute("UPDATE planning_entity SET revision=? WHERE id=?",(e["revision"],ref))
+    db.execute("INSERT INTO planning_revision VALUES(?,?,?,?)",(ref,e["revision"],json.dumps(e,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
+    return dict(entity=e)

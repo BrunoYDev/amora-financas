@@ -49,3 +49,24 @@ class Planning(unittest.TestCase):
             with self.assertRaises(ValueError): save("allocation",dict(sourceRef=cost,targetRef=income,amount=100,priority=1))
             self.assertEqual(len(app.action(dict(op="planningState"))["entities"]),4)
             app.db.close()
+
+    def test_link_and_scenario_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app.init(tmp)
+            key=str(uuid.uuid4())
+            amounts=dict(min=100,typical=100,max=100)
+            payload=dict(label="Extra",category="bonus",amountRange=amounts,certainty="expected",expectedDate="2027-01-01")
+            app.action(dict(op="planningSave",id=key,expectedRevision=0,kind="income",payload=payload))
+            app.save([dict(id="bank",a=100,status="confirmado",kind="Salário",date="2027-01-01")],"pluggy")
+            app.db.commit()
+            link=dict(op="planningLink",id=str(uuid.uuid4()),entityId=key,expectedRevision=1,occurrenceId=key+":2027-01-01",movementId="bank",amount=60,role="income")
+            self.assertEqual(app.action(link)["entity"]["revision"],2)
+            with self.assertRaises(ValueError):
+                app.action(dict(link,id=str(uuid.uuid4()),expectedRevision=2,amount=50))
+            self.assertEqual(app.action(dict(link,id=str(uuid.uuid4()),expectedRevision=2,amount=40))["entity"]["revision"],3)
+            scenario=dict(label="Alternativa",baseRevisionRefs={key:3},horizonMonths=2,overrides=[dict(targetRef=key,field="amountRange",value=amounts)],assumptions=[])
+            app.action(dict(op="planningSave",id=str(uuid.uuid4()),expectedRevision=0,kind="scenario",payload=scenario))
+            app.action(dict(op="planningUnlink",id=link["id"],entityId=key,expectedRevision=3))
+            self.assertEqual(len(app.action(dict(op="planningState"))["links"]),1)
+            self.assertEqual(app.action(dict(op="state"))["rows"][0]["a"],100)
+            app.db.close()

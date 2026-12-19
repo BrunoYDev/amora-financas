@@ -39,10 +39,23 @@ function plusDays(date,days){
   return new Date(Date.parse(date+"T00:00:00Z")+days*86400000).toISOString().slice(0,10);
 }
 function project(data,state={entities:[],links:[]},options={}){
-  const horizon=options.horizon??4, mode=options.mode??"central";
+  const horizon=options.horizon??state.entities.find(e=>e.id===options.scenarioId&&e.kind==="scenario")?.payload.horizonMonths??4, mode=options.mode??"central";
   if(!Number.isInteger(horizon)||horizon<1||horizon>12||!["central","conservative","favorable"].includes(mode))throw new RangeError("Cenário inválido");
   const month=data.today.slice(0,7), end=shift(month,horizon)+"-01", current=model(data,month);
-  const entities=state.entities.filter(e=>!e.archived), warnings=[], assumptions=[], events=[];
+  let entities=state.entities.filter(e=>!e.archived);
+  const warnings=[], assumptions=[], events=[], confirmedFlows=[];
+  if(options.scenarioId){
+    const scenario=entities.find(e=>e.id===options.scenarioId&&e.kind==="scenario");
+    if(!scenario)throw new RangeError("Cenário inexistente");
+    const q=scenario.payload;
+    for(const [id,rev] of Object.entries(q.baseRevisionRefs))
+      if(!entities.some(e=>e.id===id&&e.revision===rev))throw new RangeError("Cenário desatualizado");
+    entities=entities.map(e=>{
+      const override=q.overrides.find(x=>x.targetRef===e.id);
+      return override?{...e,payload:{...e.payload,amountRange:override.value}}:e;
+    });
+    assumptions.push(...q.assumptions);
+  }
   const asof=data.s.bankSnapshot?.asof??current.cash.asof??null;
   let balance=current.cash.balance??null;
   if(!asof||asof.slice(0,10)!==data.today){warnings.push("snapshot_not_current");balance=null;}
@@ -52,16 +65,29 @@ function project(data,state={entities:[],links:[]},options={}){
     events.push({id,date:date<data.today?data.today:date,amount:amount===null?null:checked(amount),direction,provenance,sourceRefs,certainty,status});
   };
   const range=(p,dir)=>p.amountRange?.[mode==="central"?"typical":mode==="conservative"?(dir==="in"?"min":"max"):(dir==="in"?"max":"min")]??null;
+  const settled=new Map(), used=new Map();
+  for(const l of state.links||[]){
+    const row=current.all.find(x=>x.id===l.movementId);
+    const entity=entities.find(x=>x.id===l.entityId);
+    const total=(used.get(l.movementId)||0)+l.amount;
+    if(!row||!entity||entities.some(e=>e.kind==="sharedExpense"&&e.payload.commitmentRef===l.entityId)||row.status!=="confirmado"||row.card||row.ownTransfer||row.ownTransferReview||row.neutral||row.kind==="Estorno"||row.date>data.today||
+      (l.role==="income"?row.a<=0:row.a>=0)||total>Math.abs(row.a)||l.status!=="confirmed"){
+      warnings.push("link_requires_review:"+l.id);balance=null;continue;
+    }
+    used.set(l.movementId,total);
+    settled.set(l.occurrenceId,checked((settled.get(l.occurrenceId)||0)+l.amount));
+    confirmedFlows.push({id:l.id,date:row.date,amount:l.amount,direction:l.role==="income"?"in":"out",sourceRefs:[l.entityId,l.movementId]});
+  }
   const replaced=new Set(), shared=new Map(), splits=[];
   for(const e of entities.filter(e=>e.kind==="sharedExpense")){
     if(!entities.some(x=>x.id===e.payload.commitmentRef&&x.kind==="commitment")){warnings.push("shared_target_missing:"+e.id);continue;}
     shared.set(e.payload.commitmentRef,e);
   }
   for(const e of entities){
-    if(["sharedExpense","allocation"].includes(e.kind))continue;
+    if(["sharedExpense","allocation","scenario"].includes(e.kind))continue;
     if(!["income","commitment"].includes(e.kind)){warnings.push("unsupported_entity:"+e.id);continue;}
     const p=e.payload, dir=e.kind==="income"?"in":"out";
-    for(const o of occurrences(e,data.today,end)){
+    for(const o of occurrences(e,month+"-01",end)){
       if(p.legacyPlanKey){
         const k=p.legacyPlanKey+":"+o.date.slice(0,7);
         if(replaced.has(k)){warnings.push("duplicate_legacy_reference:"+k);balance=null;continue;}
@@ -83,15 +109,16 @@ function project(data,state={entities:[],links:[]},options={}){
           else if(mode!=="conservative")add(o.id+":refund",plusDays(o.date,q.refundDelayDays),refund,"in","user",[e.id,share.id],"uncertain");
         }
       }
-      add(o.id,o.date,amount,dir,"user",[e.id],p.certainty||"expected");
+      const paid=settled.get(o.id)||0;
+      if(amount!==null)amount=Math.max(0,amount-paid);
+      if(amount===0)continue;
+      if(o.date<data.today){warnings.push("past_occurrence_unreconciled:"+o.id);balance=null;continue;}
+      add(o.id,o.date,amount,dir,"user",[e.id],p.certainty||"expected",paid?"partial":"open");
     }
-    if((p.expectedDate||p.dueDate)<data.today){warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;}
-    if(p.recurrence&&p.recurrence.startDate<data.today&&p.recurrence.startDate.slice(0,7)<=month){
-      const earlier=occurrences(e,month+"-01",end).some(o=>o.date<data.today);
-      if(earlier){warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;}
+    if((p.expectedDate||p.dueDate)<month+"-01" && (settled.get(e.id+":"+(p.expectedDate||p.dueDate))||0)<range(p,dir)){
+      warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;
     }
   }
-  if(state.links?.length){warnings.push("reconciliation_not_supported");balance=null;}
   for(const [i,c] of cardPayments(data,current).entries()){
     const date=c.date.length===7?c.date+"-01":c.date;
     if(c.date.length===7)assumptions.push("card_due_day_unknown:"+c.account);
@@ -140,7 +167,7 @@ function project(data,state={entities:[],links:[]},options={}){
       if(balance!==null){balance=checked(balance+(e.direction==="in"?e.amount:-e.amount));minimumCash=Math.min(minimumCash,balance);}
       else minimumCash=null;
     }
-    periods.push({key,openingCash,confirmedFlows:[],expectedInflows,obligations,allocations:[],closingCash:balance,minimumCash,shortfall:minimumCash===null?null:Math.max(0,-minimumCash),events:list,unknownReasons});
+    periods.push({key,openingCash,confirmedFlows:confirmedFlows.filter(e=>e.date.startsWith(key)),expectedInflows,obligations,allocations:[],closingCash:balance,minimumCash,shortfall:minimumCash===null?null:Math.max(0,-minimumCash),events:list,unknownReasons});
   }
   return {asof,horizon,warnings,assumptions,periods,splits,allocations,actions:[]};
 }
