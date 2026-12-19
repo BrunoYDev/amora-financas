@@ -2145,7 +2145,7 @@ async function loadAdvanced(){
       '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
       btn("?",()=>modal("Entenda a projeção","<p><b>Saldo previsto:</b> saldo ao final do mês após receitas e pagamentos estimados.</p><p><b>Menor saldo:</b> menor valor durante o mês, mesmo antes de receber.</p><p><b>A conferir:</b> faltam dados para calcular com segurança.</p><p>Os cenários usam os limites informados, não probabilidades.</p>"),"help-pill")+
       (result.warnings.length?'<p>Existem dados ou previsões a conferir. Não trate esta projeção como saldo garantido.</p>':"")+
-      result.periods.map(p=>'<article class="plan-piece"><strong>'+E(p.month||p.key)+'</strong>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+'</article>').join("")+
+      advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + result.periods.map(p=>'<article class="plan-piece"><strong>'+E(p.month||p.key)+'</strong>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+'</article>').join("")+
       '<h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+btn("Editar",()=>advancedForm(e.kind,e))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
       '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+'</div>'+advancedExtras(state,result);
     $("#advanced-horizon").onchange=e=>{advancedHorizon=Number(e.target.value);loadAdvanced();};
@@ -2236,4 +2236,36 @@ function scenarioForm(entities){
   if(!entities.length)return alert("Cadastre uma previsão primeiro.");
   modal("Salvar cenário",field("label","Nome","","required maxlength=120")+sel("target","Previsão a alterar",entities.map(x=>[x.id,x.payload.label]))+num("min","Mínimo",null,"required")+num("typical","Provável",null,"required")+num("max","Máximo",null,"required"),
     async f=>{try{const value={min:pos(f.min),typical:pos(f.typical),max:pos(f.max)};if(Object.values(value).some(n=>n===null)||value.min>value.typical||value.typical>value.max)throw Error("Confira os valores.");const target=entities.find(x=>x.id===f.target);await advancedSave("planningSave",{id:crypto.randomUUID(),kind:"scenario",expectedRevision:0,payload:{label:f.label.trim(),baseRevisionRefs:{[target.id]:target.revision},horizonMonths:advancedHorizon,overrides:[{targetRef:target.id,field:"amountRange",value}],assumptions:[]}});}catch(err){alert(err.message);}});
+}
+
+function advancedActionText(a){
+  const amount=a.amount===null?"":money(a.amount);
+  switch(a.kind){
+    case "cash_shortfall":return "Em "+a.month+", pode faltar "+amount+" em algum momento. Confira vencimentos e receitas antes de assumir novos gastos.";
+    case "unknown_cash":return "Não há dados suficientes para calcular todo o saldo. Confira o saldo bancário e as previsões pendentes.";
+    case "allocation_shortfall":return "Faltam "+amount+" para completar uma destinação. Revise a receita prevista ou o valor reservado.";
+    case "review_match":return "Confira uma possível correspondência de "+amount+" na seção Conciliação.";
+    default:return "Revise os dados do planejamento.";
+  }
+}
+function advancedActions(result){
+  return '<h3>O que merece atenção</h3>'+ (result.actions.length?result.actions.map(a=>'<p>'+E(advancedActionText(a))+'</p>').join(""):'<p>Nenhum alerta identificado nas previsões disponíveis. Isso não garante saldo futuro.</p>');
+}
+function advancedReport(state,result){
+  const labels=new Map(state.entities.map(e=>[e.id,e.payload.label||""]));
+  const fmt=n=>n==null?"A conferir":money(n);
+  const cell=x=>'<td>'+E(x)+'</td>';
+  const table=(headers,rows)=>'<table><thead><tr>'+headers.map(x=>'<th>'+E(x)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(cell).join("")+'</tr>').join("")+'</tbody></table>';
+  const title=advancedScenario?labels.get(advancedScenario):"Plano atual";
+  const body='<h1>Amora · Planejamento financeiro</h1><p>'+E(title)+' · '+E(advancedMode==='central'?'Provável':advancedMode==='conservative'?'Cauteloso':'Favorável')+' · '+result.horizon+' meses</p><p>Gerado em '+E(D.today)+' · Saldo de referência: '+E(result.asof||"Não disponível")+'</p>'+
+    '<h2>Projeção mensal</h2>'+table(["Mês","Saldo inicial","Receitas","Pagamentos","Saldo final","Menor saldo"],result.periods.map(p=>[p.key,fmt(p.openingCash),fmt(p.expectedInflows),fmt(p.obligations),fmt(p.closingCash),fmt(p.minimumCash)]))+
+    '<h2>Receitas e compromissos previstos</h2>'+table(["Data","Descrição","Tipo","Valor"],result.periods.flatMap(p=>p.events.map(e=>[e.date,labels.get(e.sourceRefs[0])|| (e.provenance==="bank"?"Movimentação bancária prevista":"Previsão automática"),e.direction==="in"?"Receita":"Pagamento",fmt(e.amount)])))+
+    '<h2>Divisão de despesas</h2>'+table(["Compromisso","Sua parte","Pagamento","Reembolso"],result.splits.map(s=>[labels.get(s.occurrenceId.slice(0,-11))||"Despesa compartilhada",fmt(s.personal),fmt(s.disbursement),fmt(s.refund)]))+
+    '<h2>Destinações</h2>'+table(["Receita","Compromisso","Reservado","Falta"],result.allocations.map(a=>[labels.get(a.sourceRef)||"Receita",labels.get(a.targetRef)||"Compromisso",fmt(a.assigned),fmt(a.shortfall)]))+
+    advancedActions(result)+'<h2>Limitações</h2><p>Valores estimados, não garantidos. Destinações são virtuais. Movimentações já refletidas no saldo não são somadas novamente. '+(result.warnings.length?"Existem dados pendentes de revisão.":"")+'</p>';
+  const w=window.open("","_blank");
+  if(!w)return alert("Permita abrir uma nova janela para imprimir o relatório.");
+  w.opener=null;
+  w.document.open();w.document.write('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Amora - Planejamento financeiro</title><style>body{font:14px system-ui,sans-serif;color:#222;max-width:900px;margin:24px auto;padding:16px}h1,h2,h3{color:#7026a8}table{border-collapse:collapse;width:100%;margin:12px 0}td,th{border-bottom:1px solid #ddd;padding:7px;text-align:left;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@media print{button{display:none}body{margin:0;padding:0}}</style><button id="print">Imprimir / Salvar como PDF</button>'+body+'</html>');w.document.close();
+  w.document.getElementById("print").onclick=()=>w.print();
 }

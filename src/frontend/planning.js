@@ -184,7 +184,14 @@ function project(data,state={entities:[],links:[]},options={}){
     if(candidates.length)suggestions.push({occurrenceId:event.id.replace(/:refund$/,""),entityId:event.sourceRefs[0],role:event.id.endsWith(":refund")?"refund":event.direction==="in"?"income":"payment",amount:event.amount,candidates:candidates.map(x=>x.id),candidateAmounts:Object.fromEntries(candidates.map(x=>[x.id,Math.abs(x.a)-(used.get(x.id)||0)])),ambiguous:candidates.length!==1||Math.abs(candidates[0].a)-(used.get(candidates[0].id)||0)!==event.amount});
   }
   for(const suggestion of suggestions)if(suggestions.some(other=>other!==suggestion&&other.candidates.some(id=>suggestion.candidates.includes(id))))suggestion.ambiguous=true;
-  return {asof,horizon,warnings,assumptions,periods,splits,allocations,suggestions,actions:[]};
+  const actions=[];
+  for(const p of periods){
+    if(p.shortfall>0)actions.push({kind:"cash_shortfall",month:p.key,amount:p.shortfall,sourceRefs:[...new Set(p.events.flatMap(e=>e.sourceRefs))]});
+  }
+  if(periods.some(p=>p.minimumCash===null))actions.push({kind:"unknown_cash",amount:null,sourceRefs:[]});
+  for(const a of allocations)if(a.shortfall>0)actions.push({kind:"allocation_shortfall",amount:a.shortfall,sourceRefs:[a.sourceRef,a.targetRef]});
+  for(const s of suggestions)actions.push({kind:"review_match",amount:s.amount,sourceRefs:[s.entityId]});
+  return {asof,horizon,warnings,assumptions,periods,splits,allocations,suggestions,actions};
 }
 const api={occurrences,project,splitAmount};
 if(typeof module!=="undefined")module.exports=api;else root.AmoraPlanning=api;

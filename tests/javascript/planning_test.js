@@ -69,3 +69,6 @@ const partialCandidate=project({...data,rows:[{...candidate,a:40000}]},{entities
 assert.equal(partialCandidate.candidateAmounts[candidate.id],40000);
 assert.equal(partialCandidate.ambiguous,true);
 console.log("Card projection and partial candidates OK");
+assert.equal(project(data,state,{horizon:1}).actions.find(a=>a.kind==="cash_shortfall").amount,30000);
+assert.equal(result.actions.find(a=>a.kind==="allocation_shortfall").amount,20000);
+assert.ok(project({...data,s:{}},state,{horizon:1}).actions.some(a=>a.kind==="unknown_cash"));

@@ -617,8 +617,14 @@ try {
   await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Cenário teste")');
   await cdp.eval('[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="Visualizar").click()');
   await cdp.waitFor('document.querySelector("#advanced-content")?.textContent.includes("Em visualização")');
+  assert.ok(await cdp.eval('document.querySelector("#advanced-content").textContent.includes("O que merece atenção")'));
+  const report=await cdp.eval(`(()=>{let html="";const original=window.open;window.open=()=>({document:{open(){},write(s){html=s},close(){},getElementById(){return {}}}});try{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="Exportar relatório / PDF").click();return html;}finally{window.open=original;}})()`);
+  assert.match(report,/Projeção mensal/);
+  assert.match(report,/Cenário teste/);
+  assert.match(report,/Divisão de despesas/);
+  assert.doesNotMatch(report,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-26/);
+  assert.match(swText, /amora-shell-27/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();
