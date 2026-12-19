@@ -106,7 +106,7 @@ function project(data,state={entities:[],links:[]},options={}){
     const occurrence=l.occurrenceId+(l.role==="refund"?":refund":"");
     settled.set(occurrence,checked((settled.get(occurrence)||0)+l.amount));
     const item=current.installmentByRow.get(row.id);
-    if(row.card&&item&&l.amount===Math.abs(row.a)&&entity.payload.recurrence){
+    if(row.card&&item&&l.amount===Math.abs(row.a)){
       const group=current.installmentGroupMap.get(item.groupId);
       if(group&&!group.cancelReview&&!item.ambiguous){
         if(!groupAnchors.has(entity.id))groupAnchors.set(entity.id,[]);
@@ -171,6 +171,18 @@ function project(data,state={entities:[],links:[]},options={}){
             paid=amount;
             assumptions.push("installment_group_coverage:"+o.id);
           }
+        }
+      }
+      if(amount!==null&&!p.recurrence&&p.paymentMethod==="card"&&anchors.length){
+        const group=anchors[0].group;
+        const unique=anchors.every(a=>a.group.id===group.id)&&groupOwners.get(group.id).size===1;
+        const covered=it=>!it.ambiguous&&!it.beforeImported&&(
+          charges.some(c=>(c.sourceId===it.sourceId&&c.part===it.part)||(it.billId&&c.billId===it.billId))||
+          (it.row&&it.billId&&(data.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===it.account&&a.bills?.some(b=>b.id===it.billId&&b.remaining===0))));
+        if(unique&&group.totalCost===amount&&group.items.every(covered)&&
+           group.items.every(it=>!it.row||!used.has(it.row.id)||anchors.some(a=>a.item.id===it.row.id))){
+          paid=amount;
+          assumptions.push("installment_group_coverage:"+o.id);
         }
       }
       if(amount!==null)amount=Math.max(0,amount-paid);

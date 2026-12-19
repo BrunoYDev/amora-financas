@@ -99,3 +99,6 @@ Permite vincular parcela confirmada individual com billId conhecido, preservando
 
 ## Cobertura de grupo parcelado
 Uma parcela integral conciliada ancora a cobertura derivada das ocorrências mensais alinhadas do mesmo compromisso, apenas quando grupo único, não ambíguo, não cancelado, valor exato e cobrança identificada na projeção de faturas. Não cria vínculos bancários fictícios. Reembolso continua separado. Teste de três parcelas confirma ausência de duplicidade. Compra única pelo valor total e grupos ambíguos ainda exigem revisão; cobertura não é confirmação de pagamento. Cache 37.
+
+## Compromisso único parcelado
+Reutiliza grupo existente a partir de parcela integral vinculada. Se grupo único e total coincide com compromisso, todas as parcelas têm cobertura comprovável na projeção de faturas ou fatura liquidada, sem conflitos de vínculos, não duplica compromisso integral. Reembolso segue regra do compromisso único. Não altera movimentos nem cria vínculos fictícios. Teste de R$300 em 3x aprovado. Ainda revisar compromissos de meses anteriores, grupos ambíguos e seleção direta de grupo na UI. Cache 38.
