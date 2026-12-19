@@ -1139,7 +1139,7 @@ function room(data,current){
     debit:running==null?null:Math.max(0,floor),
     credit:running==null?null:floor<0?0:Math.max(0,credit)};
 }
-function model({ s, rows, today }, m) {
+function model({ s, rows, today }, m, prepared = null) {
   const keys = Object.keys(s);
   function latest(prefix) {
     let k = keys
@@ -1153,7 +1153,7 @@ function model({ s, rows, today }, m) {
       .pop();
     return s[k];
   }
-  let all = rows.map((r) => {
+  let all = prepared || rows.map((r) => {
     const locked = fromBank(r);
     let x = locked ? {...r} : {
       ...r,
@@ -1171,6 +1171,7 @@ function model({ s, rows, today }, m) {
       origin ? "nickname:name:" + partyKey(origin) : "nickname:single:" + r.id;
     return x;
   });
+  if (!prepared) {
   // Preserve old per-entry nicknames. Never guess between conflicting aliases.
   const inherited = new Map();
   for (const x of all) {
@@ -1219,6 +1220,7 @@ function model({ s, rows, today }, m) {
   }
   detectOwnTransfers(all);
   funding(all,s);
+  }
   let month = all
     .filter((x) => x.date.startsWith(m))
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -1288,7 +1290,7 @@ function model({ s, rows, today }, m) {
     cancelledInstallmentGroups,
     installmentGroupMap,
     installmentByRow,
-  } = buildInstallments(all, m, s.bankSnapshot);
+  } = prepared ? {} : buildInstallments(all, m, s.bankSnapshot);
   return {
     all,
     month,

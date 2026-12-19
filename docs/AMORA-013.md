@@ -85,3 +85,6 @@ Backend reutiliza engine.js/planning.js via Node local (já utilizado por notifi
 
 ## Conciliação de despesa compartilhada no cartão
 Suporta cartão próprio com pagador próprio, divisão pessoal e reembolso separado (prazo a partir da compra prevista), saída no vencimento da fatura. Vínculo de compra não parcelada exige cartão e billId presentes no snapshot com remaining válido, inclusive zero; compra vinculada não duplica saída já representada pela fatura. Sugestões incluem compras elegíveis e usam data nominal da compra. Cartão de terceiro, compras parceladas vinculadas e fatura ausente continuam sem conciliação automática; projeção sinaliza incerteza quando necessário. Testes de projeção, Python e Chromium aprovados. Cache 34. Sem deploy.
+
+## Benchmark M52 — projeção sintética
+3.000 transações, 30 compromissos, 12 meses, cinco execuções em Node no chroot, produção intacta. Baseline ms: 6469,6331,6328,6247,6101; RSS final 144 MiB. Reutilização da classificação corrente para projeções mensais (sem reconstruir parcelas desnecessariamente): 3661,3529,3357,3542,3346 ms; RSS final 129 MiB. Redução média de aproximadamente 45%. RSS não é pico de memória. Testes JS, Python e Chromium aprovados. Script reproduzível tests/benchmark/planning.cjs. Cache 35. Medição Node não representa latência da interface Android; PDF Android e rollback ainda pendentes.

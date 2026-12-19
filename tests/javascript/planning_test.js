@@ -101,3 +101,11 @@ assert.equal(sharedCardResult.periods[0].obligations,10000);
 assert.equal(sharedCardResult.periods[0].expectedInflows,6300);
 assert.equal(project(cardData,{entities:[cardExpense,{...cardShare,payload:{...cardShare.payload,payerId:"b"}}],links:[]},{horizon:1}).periods[0].closingCash,null);
 assert.equal(project({...billedData,rows:[{...purchase,billId:"missing"}]},{entities:[cardExpense,cardShare],links:[cardLink]},{horizon:1}).periods[0].closingCash,null);
+const engineCheck=require("../../src/frontend/engine.js");
+const preparedCheck=engineCheck.model(data,"2026-12");
+for(const month of ["2027-01","2027-02"]){
+ const normal=engineCheck.model(data,month), fast=engineCheck.model(data,month,preparedCheck.all);
+ assert.deepEqual(fast.open,normal.open);
+ assert.deepEqual(fast.pending,normal.pending);
+ assert.equal(fast.left,normal.left);
+}

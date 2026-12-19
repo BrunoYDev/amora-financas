@@ -163,7 +163,7 @@ function project(data,state={entities:[],links:[]},options={}){
   const wages=[1,2,3].map(i=>current.all.filter(x=>x.kind==="Salário"&&x.status==="confirmado"&&x.date.startsWith(shift(month,-i))).reduce((n,x)=>checked(n+x.income),0));
   const wage=Math.min(...wages), steady=wage>0&&Math.max(...wages)<=wage*1.25;
   for(let i=0;i<horizon;i++){
-    const key=shift(month,i), view=i?model(data,key):current;
+    const key=shift(month,i), view=i?model(data,key,current.all):current;
     for(const x of view.open){
       if(replaced.has("plan:"+x.key.slice(4,-8)+":"+key))continue;
       add(x.key,x.due,x.cost,"out","user",[x.key],"expected");
