@@ -120,3 +120,6 @@ Reutiliza limites cumulativos existentes por movimento e ocorrência. Sugestões
 
 ## Revalidação de vínculos após sincronização
 Fingerprint v2 inclui valor, data, estado, classificação, conta, fatura, parcela e dados de compra; alterações de descrição/nome não invalidam vínculo. Evidências antigas mantêm algoritmo original para compatibilidade. Interface reflete também alertas do motor (transferência própria, cancelamento e fatura ausente). Revalidação ocorre ao consultar planejamento atualizado, sem chamada Pluggy extra. Testes 29 Python, motor e Chromium aprovados. Faturas históricas ausentes continuam em revisão conservadora; não há migração automática de evidências v1 nem notificação proativa. Cache 44.
+
+## Auditoria: origem imutável de compras importadas
+purchaseRef é criado exclusivamente pela importação backend. Edição e aplicação de cenário não podem modificar compromisso importado mesmo após desvinculação; interface omite edição. Reimportação de grupo ativo é rejeitada mesmo sem vínculo. Teste backend cobre desvinculação, edição e reimportação. Ainda falta revalidar total do grupo após sync e tratar referências históricas; cenário hipotético continua separado. Cache 45.

@@ -80,7 +80,7 @@ def validate(kind,p):
             day(p["endDate"])
             require(p["endDate"]>= (p.get("expectedDate") or p["recurrence"]["startDate"]))
     elif kind=="commitment":
-        fields(p,("label","category","amountRange","paymentMethod"),("dueDate","recurrence","legacyPlanKey","cardRef"))
+        fields(p,("label","category","amountRange","paymentMethod"),("dueDate","recurrence","legacyPlanKey","cardRef","purchaseRef"))
         label(p["category"])
         require(p["paymentMethod"] in ("cash","card","unknown","externalCard"))
         schedule(p,"dueDate")
@@ -88,6 +88,7 @@ def validate(kind,p):
             if k in p: label(p[k])
         if "legacyPlanKey" in p: require(p["legacyPlanKey"].startswith("plan:"))
         if "cardRef" in p: require(p["paymentMethod"]=="card")
+        if "purchaseRef" in p: require(isinstance(p["purchaseRef"],str) and 0<len(p["purchaseRef"])<=512 and p["paymentMethod"]=="card")
     elif kind=="sharedExpense":
         fields(p,("commitmentRef","participants","selfId","mode","payerId"),("refundDelayDays","incomeBasis"))
         ident(p["commitmentRef"])
@@ -186,11 +187,12 @@ def action(db,p,bank_state,web, nested=False):
         db.execute("BEGIN IMMEDIATE")
         group=classify(bank_state,web,movement)["group"]
         require(group is not None)
+        require(not any(e["payload"].get("purchaseRef") in group["ids"] for e in state(db)["entities"] if not e["archived"]))
         require(not any(db.execute("SELECT 1 FROM planning_link WHERE movement_id=?",(mid,)).fetchone() for mid in group["ids"]))
         raw=db.execute("SELECT raw FROM movement WHERE id=? AND source='pluggy'",(movement,)).fetchone()
         require(raw is not None)
         tx=json.loads(raw[0]); total=integer(group["total"],1)
-        payload=dict(label=group["label"][:120],category=group["category"] or "Outros",amountRange=dict(min=total,typical=total,max=total),paymentMethod="card",cardRef=group["account"],dueDate=group["date"])
+        payload=dict(label=group["label"][:120],category=group["category"] or "Outros",amountRange=dict(min=total,typical=total,max=total),paymentMethod="card",cardRef=group["account"],dueDate=group["date"],purchaseRef=movement)
         action(db,dict(op="planningSave",id=key,expectedRevision=0,kind="commitment",payload=payload),bank_state,web,True)
         return link_action(db,dict(op="planningLink",id=link,entityId=key,expectedRevision=1,occurrenceId=key+":"+group["date"],movementId=movement,amount=abs(tx["a"]),role="payment"),bank_state,web,True)
     if op=="planningState":
@@ -208,6 +210,10 @@ def action(db,p,bank_state,web, nested=False):
     previous=entity(old) if old else None
     if op=="planningSave":
         kind=p["kind"]; payload=p["payload"]; validate(kind,payload)
+        if kind=="commitment":
+            prior=previous["payload"] if previous else {}
+            if prior.get("purchaseRef"): require(payload==prior)
+            elif "purchaseRef" in payload: require(nested)
         if kind=="commitment" and "legacyPlanKey" in payload:
             require(db.execute("SELECT 1 FROM settings WHERE id=?",(payload["legacyPlanKey"],)).fetchone() is not None)
         def active(ref, expected_kind):
@@ -354,6 +360,7 @@ def apply_scenario(db,p):
     changed=[]
     for override in q["overrides"]:
         e=entities[override["targetRef"]]
+        require(not e["payload"].get("purchaseRef"))
         e["payload"]["amountRange"]=override["value"]
         validate(e["kind"],e["payload"])
         require(not db.execute("SELECT 1 FROM planning_link WHERE entity_id=?",(e["id"],)).fetchone())

@@ -160,6 +160,12 @@ class Planning(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     app.action(dict(req,id=str(uuid.uuid4()),linkId=str(uuid.uuid4())))
                 self.assertEqual(len(app.action(dict(op="planningState"))["entities"]),1)
+                e=result["entity"]
+                app.action(dict(op="planningUnlink",id=req["linkId"],entityId=e["id"],expectedRevision=e["revision"]))
+                with self.assertRaises(ValueError):
+                    app.action(dict(op="planningSave",id=e["id"],expectedRevision=e["revision"]+1,kind="commitment",payload=dict(e["payload"],amountRange=dict(min=1,typical=1,max=1))))
+                with self.assertRaises(ValueError):
+                    app.action(dict(req,id=str(uuid.uuid4()),linkId=str(uuid.uuid4())))
             finally: app.db.close()
 
     def test_reconciliation_fingerprint(self):

@@ -1,4 +1,4 @@
-const version = "amora-shell-44";
+const version = "amora-shell-45";
 const files = ["/", "/ui.js", "/engine.js", "/planning.js", "/style.css", "/pwa.js",
   "/amora-glass-192.png", "/amora-glass-512.png", "/amora-badge.png", "/manifest.webmanifest"];
 self.addEventListener("install", e => e.waitUntil((async () => {

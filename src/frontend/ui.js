@@ -2146,7 +2146,7 @@ async function loadAdvanced(){
       helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["A conferir","Faltam dados para calcular com segurança."],["Cenários","Usam os limites informados, não probabilidades. O extrato não é alterado."]])+
       (result.warnings.length?'<p>Dados a conferir</p>':"")+
       advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + result.periods.map(p=>'<article class="plan-piece"><strong>'+E(p.month||p.key)+'</strong>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+'</article>').join("")+
-      '<h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+btn("Editar",()=>advancedForm(e.kind,e))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
+      '<h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+(e.payload.purchaseRef?"":btn("Editar",()=>advancedForm(e.kind,e)))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
       '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+btn("Usar compra parcelada",()=>importPurchase(state))+'</div>'+advancedExtras(state,result);
     $("#advanced-horizon").onchange=e=>{advancedHorizon=Number(e.target.value);loadAdvanced();};
   }catch(err){if(page===7&&request===advancedRequest)$("#advanced-content").textContent="Não foi possível carregar o planejamento. Tente abrir novamente.";}
@@ -2160,7 +2160,7 @@ async function advancedSave(op,payload){
 }
 function importPurchase(state){
   const view=AmoraEngine.model(D,D.today.slice(0,7));
-  const used=new Set(state.links.map(l=>l.movementId));
+  const used=new Set([...state.links.map(l=>l.movementId),...state.entities.filter(e=>!e.archived).map(e=>e.payload.purchaseRef).filter(Boolean)]);
   const groups=view.installmentGroups.filter(g=>!g.ambiguous&&!g.cancelReview&&!g.items.some(it=>used.has(it.id))).map(g=>{
     const anchor=g.items.find(it=>it.row?.status==="confirmado"&&it.billId&&(D.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===it.account&&a.bills?.some(b=>b.id===it.billId&&Number.isSafeInteger(b.remaining)&&b.remaining>=0)));
     return {g,anchor};
