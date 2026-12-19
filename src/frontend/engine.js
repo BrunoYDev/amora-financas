@@ -1318,4 +1318,5 @@ function model({ s, rows, today }, m) {
     installmentByRow,
   };
 }
-if (typeof module !== "undefined") module.exports = { model, sum, shift, budgetStatus, room };
+if (typeof module !== "undefined") module.exports = { model, sum, shift, budgetStatus, room, cardPayments };
+else globalThis.AmoraEngine = { model, shift, cardPayments };

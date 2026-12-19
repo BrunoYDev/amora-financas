@@ -1,0 +1,17 @@
+const assert=require("node:assert/strict");
+const {project,occurrences}=require("../../src/frontend/planning.js");
+const entity=(id,kind,payload)=>({id,kind,payload});
+const range=(min,typical,max)=>({min,typical,max});
+const data={today:"2026-12-01",rows:[],s:{bankSnapshot:{asof:"2026-12-01",accounts:[{name:"Banco",balance:50000}]}, "plan:old":{name:"Conta",cat:"Casa",lo:80000,hi:80000,day:5,start:"2026-12"}}};
+const expense=entity("expense","commitment",{label:"Conta",dueDate:"2026-12-05",amountRange:range(70000,80000,90000),paymentMethod:"cash",legacyPlanKey:"plan:old"});
+const income=entity("income","income",{category:"variable",expectedDate:"2026-12-10",amountRange:range(0,100000,150000),certainty:"uncertain"});
+const state={entities:[expense,income],links:[]};
+const p=project(data,state,{horizon:1}).periods[0];
+assert.equal(p.obligations,80000);assert.equal(p.minimumCash,-30000);assert.equal(p.closingCash,70000);
+assert.equal(project(data,state,{horizon:1,mode:"conservative"}).periods[0].closingCash,-40000);
+assert.equal(project({...data,s:{}},state,{horizon:1}).periods[0].closingCash,null);
+assert.equal(project(data,{entities:[{...expense,payload:{...expense.payload,paymentMethod:"card"}}]},{horizon:1}).periods[0].closingCash,null);
+assert.deepEqual(occurrences(entity("r","income",{recurrence:{startDate:"2026-12-31",day:31,intervalMonths:1}}),"2026-12-01","2027-04-01").map(x=>x.date),["2026-12-31","2027-01-31","2027-02-28","2027-03-31"]);
+assert.equal(project({...data,s:{...data.s,bankSnapshot:{...data.s.bankSnapshot,asof:"2026-11-30"}}},state,{horizon:1}).periods[0].closingCash,null);
+assert.equal(project(data,state,{horizon:12}).periods.length,12);
+console.log("Planning foundation OK");

@@ -1,0 +1,105 @@
+/* Pure planning projection. No writes, network or browser dependencies. */
+(function(root){
+"use strict";
+const engine=typeof module!=="undefined"?require("./engine.js"):root.AmoraEngine;
+const {model,shift,cardPayments}=engine;
+function checked(n){if(!Number.isSafeInteger(n))throw new RangeError("Valor fora do intervalo");return n;}
+function civil(month,day){
+  const last=new Date(Date.parse(shift(month,1)+"-01T00:00:00Z")-86400000).getUTCDate();
+  return month+"-"+String(Math.min(day,last)).padStart(2,"0");
+}
+function occurrences(entity,start,end){
+  const p=entity.payload, single=p.expectedDate||p.dueDate, r=p.recurrence;
+  const dates=[];
+  if(single){if(single>=start&&single<end&&(!p.endDate||single<=p.endDate))dates.push(single);}
+  else if(r){
+    const first=r.startDate.slice(0,7);
+    for(let m=start.slice(0,7);m<end.slice(0,7);m=shift(m,1)){
+      const delta=(+m.slice(0,4)-+first.slice(0,4))*12+(+m.slice(5,7)-+first.slice(5,7));
+      if(delta<0||delta%r.intervalMonths)continue;
+      const d=civil(m,r.day);
+      if(d>=start&&d>=r.startDate&&(!r.endDate||d<=r.endDate)&&(!p.endDate||d<=p.endDate))dates.push(d);
+    }
+  }
+  return dates.map(date=>({id:entity.id+":"+date,date,entity}));
+}
+function project(data,state={entities:[],links:[]},options={}){
+  const horizon=options.horizon??4, mode=options.mode??"central";
+  if(!Number.isInteger(horizon)||horizon<1||horizon>12||!["central","conservative","favorable"].includes(mode))throw new RangeError("Cenário inválido");
+  const month=data.today.slice(0,7), end=shift(month,horizon)+"-01", current=model(data,month);
+  const entities=state.entities.filter(e=>!e.archived), warnings=[], assumptions=[], events=[];
+  const asof=data.s.bankSnapshot?.asof??current.cash.asof??null;
+  let balance=current.cash.balance??null;
+  if(!asof||asof.slice(0,10)!==data.today){warnings.push("snapshot_not_current");balance=null;}
+  if(balance===null)warnings.push("balance_unknown");
+  const add=(id,date,amount,direction,provenance,sourceRefs,certainty,status="open")=>{
+    if(date>=end)return;
+    events.push({id,date:date<data.today?data.today:date,amount:amount===null?null:checked(amount),direction,provenance,sourceRefs,certainty,status});
+  };
+  const range=(p,dir)=>p.amountRange?.[mode==="central"?"typical":mode==="conservative"?(dir==="in"?"min":"max"):(dir==="in"?"max":"min")]??null;
+  const replaced=new Set();
+  for(const e of entities){
+    if(!["income","commitment"].includes(e.kind)){warnings.push("unsupported_entity:"+e.id);continue;}
+    const p=e.payload, dir=e.kind==="income"?"in":"out";
+    for(const o of occurrences(e,data.today,end)){
+      if(p.legacyPlanKey){
+        const k=p.legacyPlanKey+":"+o.date.slice(0,7);
+        if(replaced.has(k)){warnings.push("duplicate_legacy_reference:"+k);balance=null;continue;}
+        replaced.add(k);
+        const legacy=data.s["occ:"+p.legacyPlanKey.slice(5)+":"+o.date.slice(0,7)];
+        if(legacy?.skip)continue;
+        if(legacy?.link){warnings.push("legacy_payment_requires_reconciliation:"+k);balance=null;continue;}
+      }
+      let amount=range(p,dir);
+      if(p.paymentMethod==="card"||p.paymentMethod==="unknown"){amount=null;warnings.push("payment_date_unknown:"+o.id);}
+      add(o.id,o.date,amount,dir,"user",[e.id],p.certainty||"expected");
+    }
+    if((p.expectedDate||p.dueDate)<data.today){warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;}
+    if(p.recurrence&&p.recurrence.startDate<data.today&&p.recurrence.startDate.slice(0,7)<=month){
+      const earlier=occurrences(e,month+"-01",end).some(o=>o.date<data.today);
+      if(earlier){warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;}
+    }
+  }
+  if(state.links?.length){warnings.push("reconciliation_not_supported");balance=null;}
+  for(const [i,c] of cardPayments(data,current).entries()){
+    const date=c.date.length===7?c.date+"-01":c.date;
+    if(c.date.length===7)assumptions.push("card_due_day_unknown:"+c.account);
+    add("card:"+i,date,c.cost,"out",c.estimated?"estimate":"bank",[c.account],c.estimated?"expected":"known");
+  }
+  const wages=[1,2,3].map(i=>current.all.filter(x=>x.kind==="Salário"&&x.status==="confirmado"&&x.date.startsWith(shift(month,-i))).reduce((n,x)=>checked(n+x.income),0));
+  const wage=Math.min(...wages), steady=wage>0&&Math.max(...wages)<=wage*1.25;
+  for(let i=0;i<horizon;i++){
+    const key=shift(month,i), view=i?model(data,key):current;
+    for(const x of view.open){
+      if(replaced.has("plan:"+x.key.slice(4,-8)+":"+key))continue;
+      add(x.key,x.due,x.cost,"out","user",[x.key],"expected");
+    }
+    for(const x of view.pending.filter(x=>!x.card&&x.a<0&&!x.ownTransfer))
+      add("pending:"+x.id,x.date,-x.a,"out","bank",[x.id],"expected");
+    if(view.left)add("goal:"+key,civil(key,31),view.left,"out","user",[],"expected");
+    const explicit=entities.some(e=>e.kind==="income"&&e.payload.category==="salary"&&occurrences(e,key+"-01",shift(key,1)+"-01").length);
+    if(i&&steady&&!explicit){
+      add("salary:"+key,civil(key,31),wage,"in","estimate",[],"expected");
+      assumptions.push("salary_at_month_end:"+key);
+    }
+  }
+  events.sort((a,b)=>a.date.localeCompare(b.date)||(a.direction===b.direction?a.id.localeCompare(b.id):a.direction==="out"?-1:1));
+  const periods=[];
+  for(let i=0;i<horizon;i++){
+    const key=shift(month,i), openingCash=balance, list=events.filter(e=>e.date.startsWith(key));
+    let minimumCash=balance, expectedInflows=0, obligations=0;
+    const unknownReasons=[];
+    for(const e of list){
+      if(e.amount===null){unknownReasons.push(e.id);balance=null;}
+      if(e.direction==="in")expectedInflows=expectedInflows===null||e.amount===null?null:checked(expectedInflows+e.amount);
+      else obligations=obligations===null||e.amount===null?null:checked(obligations+e.amount);
+      if(balance!==null){balance=checked(balance+(e.direction==="in"?e.amount:-e.amount));minimumCash=Math.min(minimumCash,balance);}
+      else minimumCash=null;
+    }
+    periods.push({key,openingCash,confirmedFlows:[],expectedInflows,obligations,allocations:[],closingCash:balance,minimumCash,shortfall:minimumCash===null?null:Math.max(0,-minimumCash),events:list,unknownReasons});
+  }
+  return {asof,horizon,warnings,assumptions,periods,actions:[]};
+}
+const api={occurrences,project};
+if(typeof module!=="undefined")module.exports=api;else root.AmoraPlanning=api;
+})(typeof globalThis!=="undefined"?globalThis:this);
