@@ -114,3 +114,6 @@ Compromisso único com âncora válida de grupo anterior ao mês atual passa pel
 
 ## Cartão de terceiros
 Novo método externalCard representa obrigação pessoal externa, sem criar conta/fatura fictícia. Usa vencimento e valor estimados declarados, recorrência opcional; Pix confirmado pode liquidar obrigação sem duplicar saída. Cartão próprio continua exigindo vínculo de cartão correspondente. Teste JS de previsão e liquidação aprovado; 28 Python e Chromium aprovados. Interface específica e teste backend dedicado ainda pendentes. Cache 42.
+
+## Pagamentos e reembolsos fracionados
+Reutiliza limites cumulativos existentes por movimento e ocorrência. Sugestões permitem parte de movimento maior, limitada ao saldo da ocorrência; confirmação mostra valor original e parte conciliada. Não altera valor bancário. Testes de dois Pix quitando compromisso, dois reembolsos e sugestão parcial aprovados. Sugestões ainda restritas à janela de três dias; histórico e seleção fora da janela pendentes. Cache 43.

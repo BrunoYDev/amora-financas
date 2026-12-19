@@ -150,3 +150,19 @@ const externalPix={id:"external-pix",a:-20000,kind:"Pix",date:"2026-12-01",statu
 const externalLink={...cardLink,occurrenceId:external.id+":2026-12-20",movementId:externalPix.id,amount:20000};
 const externalPaid=project({...externalData,rows:[externalPix]},{entities:[external],links:[externalLink]},{horizon:1});
 assert.ok(!externalPaid.periods[0].events.some(e=>e.id===externalLink.occurrenceId));
+
+const partialPix1={...externalPix,id:"pix1",a:-7000};
+const partialPix2={...externalPix,id:"pix2",a:-13000};
+const partialLinks=[{...externalLink,id:"l1",movementId:"pix1",amount:7000},{...externalLink,id:"l2",movementId:"pix2",amount:13000}];
+const multiPaid=project({...externalData,rows:[partialPix1,partialPix2]},{entities:[external],links:partialLinks},{horizon:1});
+assert.ok(!multiPaid.periods[0].events.some(e=>e.id===externalLink.occurrenceId));
+const nearExternal={...external,payload:{...external.payload,dueDate:"2026-12-02"}};
+const bigPix={...externalPix,a:-30000};
+const bigSuggestion=project({...externalData,rows:[bigPix]},{entities:[nearExternal],links:[]},{horizon:1}).suggestions[0];
+assert.equal(bigSuggestion.candidateAmounts[bigPix.id],20000);
+assert.equal(bigSuggestion.ambiguous,true);
+const refundA={...externalPix,id:"refund-a",a:2000};
+const refundB={...externalPix,id:"refund-b",a:4300};
+const refundLinks=[{...cardLink,id:"r1",movementId:refundA.id,role:"refund",amount:2000},{...cardLink,id:"r2",movementId:refundB.id,role:"refund",amount:4300}];
+const multiRefund=project({...billedData,rows:[purchase,refundA,refundB]},{entities:[cardExpense,cardShare],links:[cardLink,...refundLinks]},{horizon:1});
+assert.equal(multiRefund.periods[0].expectedInflows,0);
