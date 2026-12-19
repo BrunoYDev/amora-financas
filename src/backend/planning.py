@@ -88,7 +88,7 @@ def validate(kind,p):
         if "legacyPlanKey" in p: require(p["legacyPlanKey"].startswith("plan:"))
         if "cardRef" in p: require(p["paymentMethod"]=="card")
     elif kind=="sharedExpense":
-        fields(p,("commitmentRef","participants","selfId","mode","payerId"),("refundDelayDays",))
+        fields(p,("commitmentRef","participants","selfId","mode","payerId"),("refundDelayDays","incomeBasis"))
         ident(p["commitmentRef"])
         require(p["mode"] in ("equal","proportional","custom"))
         require(isinstance(p["participants"],list) and 2<=len(p["participants"])<=50)
@@ -101,6 +101,13 @@ def validate(kind,p):
         require(sum(weights)==10000 and p["selfId"] in ids and p["payerId"] in ids)
         if p["mode"]=="equal": require(max(weights)-min(weights)<=1)
         if "refundDelayDays" in p: integer(p["refundDelayDays"],0,365)
+        if "incomeBasis" in p:
+            q=p["incomeBasis"]
+            fields(q,("source","self","other"))
+            require(p["mode"]=="proportional" and len(weights)==2 and q["source"] in ("bank","declared"))
+            a=integer(q["self"],0); b=integer(q["other"],0)
+            require(a+b>0)
+            require(next(x["weightBps"] for x in p["participants"] if x["id"]==p["selfId"])==(a*10000+(a+b)//2)//(a+b))
         return
     elif kind=="allocation":
         fields(p,("sourceRef","targetRef","amount","priority"))

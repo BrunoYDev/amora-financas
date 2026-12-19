@@ -624,7 +624,7 @@ try {
   assert.match(report,/Divisão de despesas/);
   assert.doesNotMatch(report,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-29/);
+  assert.match(swText, /amora-shell-30/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();

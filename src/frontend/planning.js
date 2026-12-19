@@ -41,6 +41,20 @@ function incomeWeight(a,b){
   const total=BigInt(a)+BigInt(b);
   return Number((BigInt(a)*10000n+total/2n)/total);
 }
+function salaryBasis(data){
+  const month=data.today.slice(0,7), all=model(data,month).all;
+  const wages=[1,2,3].map(i=>all.filter(x=>x.kind==="Salário"&&x.status==="confirmado"&&!x.ownTransfer&&!x.ownTransferReview&&x.date.startsWith(shift(month,-i))).reduce((n,x)=>checked(n+x.income),0));
+  // Two consecutive completed months must agree; an isolated bonus or change is not enough.
+  const [a,b]=wages;
+  return a>0&&b>0&&Math.max(a,b)<=Math.min(a,b)*1.10?Math.min(a,b):null;
+}
+function splitSuggestion(data,p){
+  if(p.mode!=="proportional"||p.incomeBasis?.source!=="bank")return null;
+  const salary=salaryBasis(data);
+  if(salary===null)return null;
+  const weight=incomeWeight(salary,p.incomeBasis.other);
+  return weight===p.participants.find(x=>x.id===p.selfId).weightBps?null:{salary,weight};
+}
 function plusDays(date,days){
   return new Date(Date.parse(date+"T00:00:00Z")+days*86400000).toISOString().slice(0,10);
 }
@@ -206,6 +220,6 @@ function project(data,state={entities:[],links:[]},options={}){
   for(const s of suggestions)actions.push({kind:"review_match",amount:s.amount,sourceRefs:[s.entityId]});
   return {asof,horizon,warnings,assumptions,periods,splits,allocations,suggestions,actions};
 }
-const api={occurrences,project,splitAmount,incomeWeight};
+const api={occurrences,project,splitAmount,incomeWeight,salaryBasis,splitSuggestion};
 if(typeof module!=="undefined")module.exports=api;else root.AmoraPlanning=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
