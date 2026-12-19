@@ -135,3 +135,6 @@ Busca opcional em todo o extrato local para valores exatos de movimentações n�
 
 ### Proveniência após desvinculação
 Compras importadas preservam a referência ao grupo bancário mesmo sem vínculo confirmado. Cobertura exige grupo único e evidência de fatura ou parcela projetada; não presume quitação histórica. Teste cobre três parcelas sem duplicar compromisso após desvinculação. Cache 48.
+
+### Organização visual do planejamento
+Navegação Resumo, Previsões e Organizar com seleção acessível e seções ocultas fora da seleção. Cartões mensais destacam saldo final; estados vazios orientam sem exigir cadastro. Teste Chromium cobre troca de seção e fluxos existentes. Cache 49.

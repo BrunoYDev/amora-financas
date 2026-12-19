@@ -600,6 +600,8 @@ try {
   await cdp.waitFor('!dlg.open && D.s["fund:entrada"]?.payment==="pagamento"');
   await cdp.eval('go(7)');
   await cdp.waitFor('document.querySelector("#advanced-content")?.textContent.includes("Receitas e compromissos")');
+  await cdp.eval('[...document.querySelectorAll(".advanced-nav button")][1].click()');
+  assert.ok(await cdp.eval('!document.querySelector("[data-advanced-section=entries]").hidden && document.querySelector("[data-advanced-section=overview]").hidden'));
   await cdp.eval(`[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Receita").click();
     const form=dlg.querySelector("form");
     form.elements.label.value="Receita teste";
@@ -609,6 +611,7 @@ try {
   await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Compromisso").click();
     const f=dlg.querySelector("form");f.elements.label.value="Despesa teste";for(const k of ["min","typical","max"])f.elements[k].value="80";f.requestSubmit();})()`);
   await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Despesa teste")');
+  await cdp.eval('[...document.querySelectorAll(".advanced-nav button")][2].click()');
   await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Dividir despesa").click();const f=dlg.querySelector("form");f.elements.other.value="Pessoa teste";f.elements.splitMode.value="proportional";f.elements.splitMode.dispatchEvent(new Event("change"));f.elements.selfIncome.value="2000";f.elements.otherIncome.value="3000";f.requestSubmit();})()`);
   await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Sua parte")');
   await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Destinar receita").click();const f=dlg.querySelector("form");f.elements.amount.value="20";f.requestSubmit();})()`);
@@ -634,7 +637,7 @@ try {
   assert.match(pdfText,/Cenário teste/);
   assert.doesNotMatch(pdfText,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-48/);
+  assert.match(swText, /amora-shell-49/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();
