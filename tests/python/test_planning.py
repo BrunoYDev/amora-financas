@@ -30,3 +30,22 @@ class Planning(unittest.TestCase):
             app.init(b)
             self.assertEqual(app.action(dict(op="planningState"))["entities"],[])
             app.db.close()
+
+    def test_shared_and_allocation_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app.init(tmp)
+            def save(kind,payload):
+                key=str(uuid.uuid4())
+                app.action(dict(op="planningSave",id=key,expectedRevision=0,kind=kind,payload=payload))
+                return key
+            amounts=dict(min=100,typical=100,max=100)
+            cost=save("commitment",dict(label="Conta",category="Casa",amountRange=amounts,paymentMethod="cash",dueDate="2027-01-05"))
+            income=save("income",dict(label="Extra",category="bonus",amountRange=amounts,certainty="expected",expectedDate="2027-01-01"))
+            a,b=str(uuid.uuid4()),str(uuid.uuid4())
+            share=dict(commitmentRef=cost,participants=[dict(id=a,label="A",weightBps=3700),dict(id=b,label="B",weightBps=6300)],selfId=a,payerId=b,mode="custom")
+            save("sharedExpense",share)
+            with self.assertRaises(ValueError): save("sharedExpense",share)
+            save("allocation",dict(sourceRef=income,targetRef=cost,amount=100,priority=1))
+            with self.assertRaises(ValueError): save("allocation",dict(sourceRef=cost,targetRef=income,amount=100,priority=1))
+            self.assertEqual(len(app.action(dict(op="planningState"))["entities"]),4)
+            app.db.close()

@@ -81,6 +81,26 @@ def validate(kind,p):
             if k in p: label(p[k])
         if "legacyPlanKey" in p: require(p["legacyPlanKey"].startswith("plan:"))
         if "cardRef" in p: require(p["paymentMethod"]=="card")
+    elif kind=="sharedExpense":
+        fields(p,("commitmentRef","participants","selfId","mode","payerId"),("refundDelayDays",))
+        ident(p["commitmentRef"])
+        require(p["mode"] in ("equal","proportional","custom"))
+        require(isinstance(p["participants"],list) and 2<=len(p["participants"])<=50)
+        ids=set(); weights=[]
+        for person in p["participants"]:
+            fields(person,("id","label","weightBps"))
+            ident(person["id"]); label(person["label"])
+            require(person["id"] not in ids); ids.add(person["id"])
+            weights.append(integer(person["weightBps"],0,10000))
+        require(sum(weights)==10000 and p["selfId"] in ids and p["payerId"] in ids)
+        if p["mode"]=="equal": require(max(weights)-min(weights)<=1)
+        if "refundDelayDays" in p: integer(p["refundDelayDays"],0,365)
+        return
+    elif kind=="allocation":
+        fields(p,("sourceRef","targetRef","amount","priority"))
+        ident(p["sourceRef"]); ident(p["targetRef"])
+        integer(p["amount"],1); integer(p["priority"],0,10000)
+        return
     else:
         raise ValueError("Tipo de planejamento ainda indisponível")
     label(p["label"]); amount_range(p["amountRange"])
@@ -109,6 +129,16 @@ def action(db,p):
         kind=p["kind"]; payload=p["payload"]; validate(kind,payload)
         if kind=="commitment" and "legacyPlanKey" in payload:
             require(db.execute("SELECT 1 FROM settings WHERE id=?",(payload["legacyPlanKey"],)).fetchone() is not None)
+        def active(ref, expected_kind):
+            row=db.execute("SELECT kind FROM planning_entity WHERE id=? AND archived=0",(ref,)).fetchone()
+            require(row is not None and row[0]==expected_kind)
+        if kind=="sharedExpense":
+            active(payload["commitmentRef"],"commitment")
+            for other in state(db)["entities"]:
+                if other["id"]!=key and not other["archived"] and other["kind"]==kind:
+                    require(other["payload"]["commitmentRef"]!=payload["commitmentRef"])
+        if kind=="allocation":
+            active(payload["sourceRef"],"income"); active(payload["targetRef"],"commitment")
         archived=False
         if previous: require(previous["kind"]==kind)
     else:

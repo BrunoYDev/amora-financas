@@ -23,6 +23,21 @@ function occurrences(entity,start,end){
   }
   return dates.map(date=>({id:entity.id+":"+date,date,entity}));
 }
+function splitAmount(amount,participants){
+  checked(amount);
+  if(amount<0||participants.reduce((n,p)=>n+p.weightBps,0)!==10000)throw new RangeError("Divisão inválida");
+  const parts=participants.map(p=>{
+    const product=BigInt(amount)*BigInt(p.weightBps);
+    return {id:p.id,amount:Number(product/10000n),remainder:Number(product%10000n)};
+  });
+  let left=amount-parts.reduce((n,p)=>n+p.amount,0);
+  parts.sort((a,b)=>b.remainder-a.remainder||a.id.localeCompare(b.id));
+  for(let i=0;i<left;i++)parts[i].amount++;
+  return Object.fromEntries(parts.map(p=>[p.id,p.amount]));
+}
+function plusDays(date,days){
+  return new Date(Date.parse(date+"T00:00:00Z")+days*86400000).toISOString().slice(0,10);
+}
 function project(data,state={entities:[],links:[]},options={}){
   const horizon=options.horizon??4, mode=options.mode??"central";
   if(!Number.isInteger(horizon)||horizon<1||horizon>12||!["central","conservative","favorable"].includes(mode))throw new RangeError("Cenário inválido");
@@ -37,8 +52,13 @@ function project(data,state={entities:[],links:[]},options={}){
     events.push({id,date:date<data.today?data.today:date,amount:amount===null?null:checked(amount),direction,provenance,sourceRefs,certainty,status});
   };
   const range=(p,dir)=>p.amountRange?.[mode==="central"?"typical":mode==="conservative"?(dir==="in"?"min":"max"):(dir==="in"?"max":"min")]??null;
-  const replaced=new Set();
+  const replaced=new Set(), shared=new Map(), splits=[];
+  for(const e of entities.filter(e=>e.kind==="sharedExpense")){
+    if(!entities.some(x=>x.id===e.payload.commitmentRef&&x.kind==="commitment")){warnings.push("shared_target_missing:"+e.id);continue;}
+    shared.set(e.payload.commitmentRef,e);
+  }
   for(const e of entities){
+    if(["sharedExpense","allocation"].includes(e.kind))continue;
     if(!["income","commitment"].includes(e.kind)){warnings.push("unsupported_entity:"+e.id);continue;}
     const p=e.payload, dir=e.kind==="income"?"in":"out";
     for(const o of occurrences(e,data.today,end)){
@@ -52,6 +72,17 @@ function project(data,state={entities:[],links:[]},options={}){
       }
       let amount=range(p,dir);
       if(p.paymentMethod==="card"||p.paymentMethod==="unknown"){amount=null;warnings.push("payment_date_unknown:"+o.id);}
+      const share=shared.get(e.id);
+      if(share&&amount!==null){
+        const q=share.payload, parts=splitAmount(amount,q.participants), personal=parts[q.selfId], paidBySelf=q.payerId===q.selfId;
+        const refund=paidBySelf?amount-personal:0;
+        splits.push({occurrenceId:o.id,date:o.date,total:amount,personal,disbursement:paidBySelf?amount:personal,refund,parts});
+        amount=paidBySelf?amount:personal;
+        if(refund){
+          if(q.refundDelayDays===undefined)warnings.push("refund_date_unknown:"+o.id);
+          else if(mode!=="conservative")add(o.id+":refund",plusDays(o.date,q.refundDelayDays),refund,"in","user",[e.id,share.id],"uncertain");
+        }
+      }
       add(o.id,o.date,amount,dir,"user",[e.id],p.certainty||"expected");
     }
     if((p.expectedDate||p.dueDate)<data.today){warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;}
@@ -84,6 +115,19 @@ function project(data,state={entities:[],links:[]},options={}){
     }
   }
   events.sort((a,b)=>a.date.localeCompare(b.date)||(a.direction===b.direction?a.id.localeCompare(b.id):a.direction==="out"?-1:1));
+  const allocations=[], available=new Map();
+  for(const e of events.filter(e=>e.direction==="in"&&e.amount!==null)){
+    const ref=e.sourceRefs[0];
+    if(ref&&entities.some(x=>x.id===ref&&x.kind==="income"))available.set(ref,checked((available.get(ref)||0)+e.amount));
+  }
+  for(const e of entities.filter(e=>e.kind==="allocation").sort((a,b)=>a.payload.priority-b.payload.priority||a.id.localeCompare(b.id))){
+    const p=e.payload, source=available.get(p.sourceRef)||0;
+    const target=entities.some(x=>x.id===p.targetRef&&x.kind==="commitment");
+    const assigned=target?Math.min(source,p.amount):0;
+    available.set(p.sourceRef,source-assigned);
+    allocations.push({id:e.id,sourceRef:p.sourceRef,targetRef:p.targetRef,requested:p.amount,assigned,shortfall:p.amount-assigned});
+    if(assigned<p.amount)warnings.push("allocation_insufficient:"+e.id);
+  }
   const periods=[];
   for(let i=0;i<horizon;i++){
     const key=shift(month,i), openingCash=balance, list=events.filter(e=>e.date.startsWith(key));
@@ -98,8 +142,8 @@ function project(data,state={entities:[],links:[]},options={}){
     }
     periods.push({key,openingCash,confirmedFlows:[],expectedInflows,obligations,allocations:[],closingCash:balance,minimumCash,shortfall:minimumCash===null?null:Math.max(0,-minimumCash),events:list,unknownReasons});
   }
-  return {asof,horizon,warnings,assumptions,periods,actions:[]};
+  return {asof,horizon,warnings,assumptions,periods,splits,allocations,actions:[]};
 }
-const api={occurrences,project};
+const api={occurrences,project,splitAmount};
 if(typeof module!=="undefined")module.exports=api;else root.AmoraPlanning=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
