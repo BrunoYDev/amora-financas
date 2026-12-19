@@ -123,3 +123,6 @@ Fingerprint v2 inclui valor, data, estado, classificação, conta, fatura, parce
 
 ## Auditoria: origem imutável de compras importadas
 purchaseRef é criado exclusivamente pela importação backend. Edição e aplicação de cenário não podem modificar compromisso importado mesmo após desvinculação; interface omite edição. Reimportação de grupo ativo é rejeitada mesmo sem vínculo. Teste backend cobre desvinculação, edição e reimportação. Ainda falta revalidar total do grupo após sync e tratar referências históricas; cenário hipotético continua separado. Cache 45.
+
+## Auditoria integrada: revisão de compras e pagamentos fora da janela
+Importação com purchaseRef é confrontada com grupo atual, total, conta e data. Divergência suspende projeção confiável e sinaliza revisão, sem alterar extrato. Correspondências não cartão de valor exato até 30 dias são oferecidas como ambíguas quando fora de três dias; confirmação permanece explícita. Fatura histórica ausente continua em revisão, pois ausência não comprova quitação. Testes de mudança do total e correspondência fora da janela, 29 Python, suítes JS e Chromium. Ainda não há atualização automática do compromisso importado divergente, busca manual fora de 30 dias ou teste específico de clique de importação. Cache 46.

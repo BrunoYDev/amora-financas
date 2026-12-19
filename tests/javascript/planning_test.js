@@ -166,3 +166,12 @@ const refundB={...externalPix,id:"refund-b",a:4300};
 const refundLinks=[{...cardLink,id:"r1",movementId:refundA.id,role:"refund",amount:2000},{...cardLink,id:"r2",movementId:refundB.id,role:"refund",amount:4300}];
 const multiRefund=project({...billedData,rows:[purchase,refundA,refundB]},{entities:[cardExpense,cardShare],links:[cardLink,...refundLinks]},{horizon:1});
 assert.equal(multiRefund.periods[0].expectedInflows,0);
+
+const imported={...largerCommitment,payload:{...largerCommitment.payload,purchaseRef:"purchase",dueDate:"2026-12-01"}};
+const importedLink={...cardLink,occurrenceId:imported.id+":2026-12-01"};
+const changedImport=project({...billedData,rows:[{...installmentPurchase,a:-11000}]},{entities:[imported],links:[importedLink]},{horizon:3});
+assert.ok(changedImport.warnings.includes("imported_purchase_requires_review:"+imported.id));
+assert.equal(changedImport.periods[0].closingCash,null);
+const lateSuggestion=project({...externalData,rows:[externalPix]},{entities:[external],links:[]},{horizon:1}).suggestions[0];
+assert.equal(lateSuggestion.candidateAmounts[externalPix.id],20000);
+assert.equal(lateSuggestion.ambiguous,true);

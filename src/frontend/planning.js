@@ -126,6 +126,13 @@ function project(data,state={entities:[],links:[]},options={}){
     if(["sharedExpense","allocation","scenario"].includes(e.kind))continue;
     if(!["income","commitment"].includes(e.kind)){warnings.push("unsupported_entity:"+e.id);continue;}
     const p=e.payload, dir=e.kind==="income"?"in":"out";
+    if(p.purchaseRef){
+      const item=current.installmentByRow.get(p.purchaseRef);
+      const group=item&&current.installmentGroupMap.get(item.groupId);
+      if(!group||group.ambiguous||group.cancelReview||group.cancelled||group.totalCost!==p.amountRange.typical||group.account!==p.cardRef||(group.purchaseDate||group.firstRealDate)!==p.dueDate){
+        warnings.push("imported_purchase_requires_review:"+e.id);balance=null;continue;
+      }
+    }
     const singleDate=p.expectedDate||p.dueDate;
     const historicalGroup=e.kind==="commitment"&&p.paymentMethod==="card"&&!p.recurrence&&singleDate<month+"-01"&&groupAnchors.has(e.id);
     for(const o of occurrences(e,historicalGroup?singleDate:month+"-01",end)){
@@ -249,7 +256,7 @@ function project(data,state={entities:[],links:[]},options={}){
   const suggestions=[];
   for(const event of events.filter(e=>e.provenance==="user"&&e.amount>0&&entities.some(x=>x.id===e.sourceRefs[0]&&["income","commitment"].includes(x.kind)))){
     const candidates=current.all.filter(row=>row.status==="confirmado"&&(!(!row.card&&event.direction==="out"&&entities.some(e=>e.id===event.sourceRefs[0]&&e.payload.paymentMethod==="card")))&&(!row.card||(event.direction==="out"&&entities.some(e=>e.id===event.sourceRefs[0]&&e.payload.paymentMethod==="card"&&e.payload.cardRef===row.account)&&!row.cancelledInstallment&&!row.cancelReview&&!row.supersededBy&&row.billId&&(data.s.bankSnapshot?.accounts||[]).some(a=>a.card&&a.name===row.account&&a.bills?.some(b=>b.id===row.billId&&Number.isSafeInteger(b.remaining)&&b.remaining>=0))))&&!row.ownTransfer&&!row.ownTransferReview&&!["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)&&row.date<=data.today&&
-      (event.direction==="in"?row.a>0:row.a<0)&&Math.abs(row.a)-(used.get(row.id)||0)>0&&Math.abs(Date.parse(row.date)-Date.parse(row.card?event.id.slice(-10):event.nominalDate))<=3*86400000);
+      (event.direction==="in"?row.a>0:row.a<0)&&Math.abs(row.a)-(used.get(row.id)||0)>0&&(Math.abs(Date.parse(row.date)-Date.parse(row.card?event.id.slice(-10):event.nominalDate))<=3*86400000||(!row.card&&Math.abs(row.a)-(used.get(row.id)||0)===event.amount&&Math.abs(Date.parse(row.date)-Date.parse(event.nominalDate))<=30*86400000)));
     const candidateGroups={};
     const target=entities.find(e=>e.id===event.sourceRefs[0]);
     if(event.direction==="out"&&target?.payload.paymentMethod==="card"&&!target.payload.recurrence){
@@ -265,7 +272,7 @@ function project(data,state={entities:[],links:[]},options={}){
         candidateGroups[anchor.row.id]={label:group.person,total:group.totalCost,count:group.total};
       }
     }
-    if(candidates.length)suggestions.push({occurrenceId:event.id.replace(/:refund$/,""),entityId:event.sourceRefs[0],role:event.id.endsWith(":refund")?"refund":event.direction==="in"?"income":"payment",amount:event.amount,candidateGroups,candidates:candidates.map(x=>x.id),candidateAmounts:Object.fromEntries(candidates.map(x=>[x.id,Math.min(event.amount,Math.abs(x.a)-(used.get(x.id)||0))])),ambiguous:candidates.length!==1||Math.abs(candidates[0].a)-(used.get(candidates[0].id)||0)!==event.amount});
+    if(candidates.length)suggestions.push({occurrenceId:event.id.replace(/:refund$/,""),entityId:event.sourceRefs[0],role:event.id.endsWith(":refund")?"refund":event.direction==="in"?"income":"payment",amount:event.amount,candidateGroups,candidates:candidates.map(x=>x.id),candidateAmounts:Object.fromEntries(candidates.map(x=>[x.id,Math.min(event.amount,Math.abs(x.a)-(used.get(x.id)||0))])),ambiguous:candidates.length!==1||Math.abs(Date.parse(candidates[0].date)-Date.parse(event.nominalDate))>3*86400000||Math.abs(candidates[0].a)-(used.get(candidates[0].id)||0)!==event.amount});
   }
   for(const suggestion of suggestions)if(suggestions.some(other=>other!==suggestion&&other.candidates.some(id=>suggestion.candidates.includes(id))))suggestion.ambiguous=true;
   const actions=[];
