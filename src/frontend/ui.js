@@ -2263,6 +2263,8 @@ function advancedActionText(a){
     case "cash_shortfall":return "Em "+a.month+", pode faltar "+amount+" em algum momento. Confira vencimentos e receitas antes de assumir novos gastos.";
     case "unknown_cash":return "Não há dados suficientes para calcular todo o saldo. Confira o saldo bancário e as previsões pendentes.";
     case "allocation_shortfall":return "Faltam "+amount+" para completar uma destinação. Revise a receita prevista ou o valor reservado.";
+    case "budget_exceeded":return "Os gastos confirmados e previstos de "+catPT(a.category)+" superam o limite em "+amount+". Confira o orçamento antes de novos gastos.";
+    case "installment_ending":return "Última parcela "+(a.estimated?"estimada":"identificada")+" em "+a.month+". O valor de "+amount+" pode deixar de comprometer os meses seguintes; não representa dinheiro já disponível.";
     case "late_refund":return "Reembolso previsto de "+amount+" ainda não conciliado. Confira se foi recebido.";
     case "review_match":return "Confira uma possível correspondência de "+amount+" na seção Conciliação.";
     default:return "Revise os dados do planejamento.";
@@ -2270,7 +2272,7 @@ function advancedActionText(a){
 }
 function advancedActions(result){
   return helpHead("O que merece atenção",[["Alertas","São calculados pelo motor com os dados disponíveis. Ausência de alerta não garante saldo futuro."]])+
-    (result.actions.length?result.actions.map(a=>'<div class="row"><span>'+E(({cash_shortfall:"Possível falta · "+a.month,unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado"})[a.kind]||"Revisar previsão")+'</span><b>'+E(a.amount==null?"":money(a.amount))+'</b>'+btn("?",()=>modal("Entenda o alerta",'<p>'+E(advancedActionText(a))+'</p>'),"help-pill").replace("<button",'<button aria-label="Entender alerta"')+'</div>').join(""):'<p>Sem alertas</p>');
+    (result.actions.length?result.actions.map(a=>'<div class="row"><span>'+E(({cash_shortfall:"Possível falta · "+a.month,unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado",budget_exceeded:"Limite · "+(a.category?catPT(a.category):""),installment_ending:"Última parcela · "+a.month})[a.kind]||"Revisar previsão")+'</span><b>'+E(a.amount==null?"":money(a.amount))+'</b>'+btn("?",()=>modal("Entenda o alerta",'<p>'+E(advancedActionText(a))+'</p>'),"help-pill").replace("<button",'<button aria-label="Entender alerta"')+'</div>').join(""):'<p>Sem alertas</p>');
 }
 function advancedReport(state,result){
   const labels=new Map(state.entities.map(e=>[e.id,e.payload.label||""]));

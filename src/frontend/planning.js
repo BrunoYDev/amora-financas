@@ -2,7 +2,7 @@
 (function(root){
 "use strict";
 const engine=typeof module!=="undefined"?require("./engine.js"):root.AmoraEngine;
-const {model,shift,cardPayments,projectedCardDue}=engine;
+const {model,shift,cardPayments,projectedCardDue,budgetStatus}=engine;
 function checked(n){if(!Number.isSafeInteger(n))throw new RangeError("Valor fora do intervalo");return n;}
 function civil(month,day){
   const last=new Date(Date.parse(shift(month,1)+"-01T00:00:00Z")-86400000).getUTCDate();
@@ -205,6 +205,17 @@ function project(data,state={entities:[],links:[]},options={}){
   }
   for(const suggestion of suggestions)if(suggestions.some(other=>other!==suggestion&&other.candidates.some(id=>suggestion.candidates.includes(id))))suggestion.ambiguous=true;
   const actions=[];
+  for(const [category,limit] of Object.entries(current.caps)){
+    if(!Number.isSafeInteger(limit)||limit<0)continue;
+    const budget=budgetStatus(current,category);
+    if(budget.total>limit)actions.push({kind:"budget_exceeded",category,amount:budget.total-limit,used:budget.used,limit,sourceRefs:[...budget.spent,...budget.planned].map(x=>x.id||x.key).filter(Boolean)});
+  }
+  for(const group of current.installmentGroups){
+    if(group.cancelReview)continue;
+    const last=group.items.find(x=>x.number===x.total);
+    if(!last||last.beforeImported||!Number.isSafeInteger(last.cost)||last.cost<=0||last.month<month||last.month>=shift(month,horizon))continue;
+    actions.push({kind:"installment_ending",month:last.month,amount:last.cost,sourceRefs:[group.id],estimated:!!last.estimated});
+  }
   for(const split of splits){
     const ref=split.occurrenceId.slice(0,-11), share=shared.get(ref);
     if(share?.payload.refundDelayDays!==undefined&&plusDays(split.date,share.payload.refundDelayDays)<data.today){
