@@ -2,6 +2,7 @@
 import json
 import uuid
 import hashlib
+import subprocess
 from datetime import date, datetime, timezone
 
 LIMIT = 10**13
@@ -156,14 +157,30 @@ def read_links(db):
         result.append(link)
     return result
 
-def action(db,p):
+def classify(bank_state,web,movement=None):
+    # Same pure engine as the UI, no network, no shell, no private data in arguments.
+    script = """
+const fs=require('node:fs'), path=require('node:path');
+const data=JSON.parse(fs.readFileSync(0,'utf8'));
+const engine=require(path.join(process.argv[1],'engine.js'));
+const planning=require(path.join(process.argv[1],'planning.js'));
+const row=process.argv[2]?engine.model(data,data.today.slice(0,7)).all.find(x=>x.id===process.argv[2]):null;
+process.stdout.write(JSON.stringify({salary:planning.salaryBasis(data),row:row?{ownTransfer:!!row.ownTransfer,ownTransferReview:!!row.ownTransferReview}:null}));
+"""
+    try:
+        result=subprocess.run(["node","-e",script,str(web),movement or ""],input=json.dumps(bank_state()),text=True,capture_output=True,timeout=10,check=True)
+        return json.loads(result.stdout)
+    except (OSError,subprocess.SubprocessError,ValueError):
+        raise ValueError("Classificação bancária indisponível") from None
+
+def action(db,p,bank_state,web):
     op=p["op"]
     if op=="planningState":
         fields(p,("op",)); return state(db)
     if op=="planningApplyScenario":
         return apply_scenario(db,p)
     if op in ("planningLink","planningUnlink"):
-        return link_action(db,p)
+        return link_action(db,p,bank_state,web)
     if op not in ("planningSave","planningArchive"):
         raise ValueError("Operação de planejamento ainda indisponível")
     fields(p,("op","id","expectedRevision","kind","payload") if op=="planningSave" else ("op","id","expectedRevision"))
@@ -200,6 +217,17 @@ def action(db,p):
     if actual!=expected:
         return dict(conflict=True,current=previous)
     require(not previous or not previous["archived"])
+    if op=="planningSave" and kind=="sharedExpense" and payload.get("mode")=="proportional":
+        basis=payload.get("incomeBasis")
+        prior=previous["payload"].get("incomeBasis") if previous else None
+        salary=classify(bank_state,web)["salary"]
+        if salary is not None:
+            require(basis is not None and basis["source"]=="bank" and basis["self"]==salary)
+        elif basis and basis["source"]=="bank":
+            require(prior is not None and prior["source"]=="bank" and prior["self"]==basis["self"])
+        elif prior and prior["source"]=="bank":
+            require(False)
+
     if archived or not previous or previous["payload"]!=payload:
         require(not db.execute("SELECT 1 FROM planning_link WHERE entity_id=?",(key,)).fetchone())
         if kind=="sharedExpense":
@@ -221,7 +249,7 @@ def action(db,p):
     db.execute("INSERT INTO planning_revision VALUES(?,?,?,?)",(key,revision,json.dumps(result,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
     return dict(entity=result)
 
-def link_action(db,p):
+def link_action(db,p,bank_state,web):
     op=p["op"]
     fields(p,("op","id","entityId","expectedRevision","occurrenceId","movementId","amount","role") if op=="planningLink" else ("op","id","entityId","expectedRevision"))
     key=ident(p["id"]); ref=ident(p["entityId"]); expected=integer(p["expectedRevision"],1,2**31-2)
@@ -259,14 +287,8 @@ def link_action(db,p):
         if tx.get("card"):
             require(role=="payment" and payload.get("paymentMethod")=="card" and payload.get("cardRef")==tx.get("account") and not tx.get("part") and not share)
         elif role=="payment": require(payload.get("paymentMethod")!="card")
-        # Conservative server guard: potential cross-account pairs require review.
-        if not tx.get("card") and tx.get("kind")=="Pix":
-            for (other_raw,) in db.execute("SELECT raw FROM movement WHERE source='pluggy' AND id<>?",(movement,)):
-                other=json.loads(other_raw)
-                if other.get("card") or other.get("account")==tx.get("account") or other.get("a")!=-tx.get("a"): continue
-                if other.get("kind") not in ("Pix","Interna","Revisar"): continue
-                if abs((date.fromisoformat(other["date"])-date.fromisoformat(tx["date"])).days)<=1:
-                    require(False)
+        classified=classify(bank_state,web,movement)["row"]
+        require(classified is not None and not classified["ownTransfer"] and not classified["ownTransferReview"])
         value=tx.get("a"); require(type(value) is int and (value>0 if role in ("income","refund") else value<0))
         require(tx.get("kind") not in ("Fatura","Estorno","Transferência","Interna","Resgate","Revisar"))
         # Raw transfer classifications are not sufficient to prove external ownership.

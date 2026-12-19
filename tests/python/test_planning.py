@@ -93,3 +93,25 @@ class Planning(unittest.TestCase):
             app.save([dict(row,a=201)],"pluggy"); app.db.commit()
             self.assertEqual(app.action(dict(op="planningState"))["links"][0]["status"],"review")
             app.db.close()
+
+    def test_bank_salary_provenance_and_transfer(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(app,"today",return_value="2026-12-01"):
+            app.init(tmp)
+            def save(kind,payload):
+                return app.action(dict(op="planningSave",id=str(uuid.uuid4()),expectedRevision=0,kind=kind,payload=payload))["entity"]
+            amounts=dict(min=100,typical=100,max=100)
+            cost=save("commitment",dict(label="Conta",category="Casa",amountRange=amounts,paymentMethod="cash",dueDate="2026-12-01"))
+            app.save([dict(id="salary"+m,a=200000,status="confirmado",kind="Salário",date="2026-"+m+"-05",account="A") for m in ("10","11")],"pluggy")
+            app.db.commit()
+            a,b=str(uuid.uuid4()),str(uuid.uuid4())
+            share=dict(commitmentRef=cost["id"],participants=[dict(id=a,label="A",weightBps=4000),dict(id=b,label="B",weightBps=6000)],selfId=a,payerId=b,mode="proportional",incomeBasis=dict(source="bank",self=200000,other=300000))
+            with self.assertRaises(ValueError): save("sharedExpense",dict(share,incomeBasis=dict(source="declared",self=200000,other=300000)))
+            with self.assertRaises(ValueError): save("sharedExpense",dict(share,incomeBasis=dict(source="bank",self=400000,other=600000)))
+            save("sharedExpense",share)
+            inc=save("income",dict(label="Extra",category="other",amountRange=amounts,certainty="expected",expectedDate="2026-12-01"))
+            app.save([dict(id="out",a=-100,status="confirmado",kind="Pix",date="2026-12-01",account="A",name="Pessoa"),dict(id="in",a=100,status="confirmado",kind="Pix",date="2026-12-01",account="B",name="Pessoa")],"pluggy")
+            app.db.commit()
+            with self.assertRaises(ValueError):
+                app.action(dict(op="planningLink",id=str(uuid.uuid4()),entityId=inc["id"],expectedRevision=1,occurrenceId=inc["id"]+":2026-12-01",movementId="in",amount=100,role="income"))
+            app.db.close()

@@ -161,6 +161,16 @@ def validate_choice(prefix,suffix,v):
             raise ValueError()
 
 
+def bank_state():
+    sandbox = is_demo()
+    source = "demo" if sandbox else "pluggy"
+    config = {k:v for k,v in settings().items()
+              if k.split(":")[0] in {"fund","bucket","nickname","goal","override","limit","cap","plan","occ","sync","error","bankSnapshot","checked","attempt","delta"}
+              or (sandbox and k.split(":")[0] in {"demo","edit","cash"})}
+    return dict(allowDemo=sandbox, today=today(), pushKey=push_key, s=config,
+        rows=[dict(display_row(json.loads(raw)),source=source)
+              for raw, in db.execute("select raw from movement where source=?", (source,))])
+
 def action(p):
     op = p["op"]
     if scheduler and op in ("sync","wake","progress","subscribe","testPush"):
@@ -179,16 +189,9 @@ def action(p):
                     error=bool(state.get("error")),configured=scheduler.configured())
     with db:
         if op.startswith("planning"):
-            return planning.action(db,p)
+            return planning.action(db,p,bank_state,WEB)
         if op == "state":
-            sandbox = is_demo()
-            source = "demo" if sandbox else "pluggy"
-            config = {k:v for k,v in settings().items()
-                      if k.split(":")[0] in {"fund","bucket","nickname","goal","override","limit","cap","plan","occ","sync","error","bankSnapshot","checked","attempt","delta"}
-                      or (sandbox and k.split(":")[0] in {"demo","edit","cash"})}
-            return dict(allowDemo=sandbox, today=today(), pushKey=push_key, s=config,
-                rows=[dict(display_row(json.loads(raw)),source=source)
-                      for raw, in db.execute("select raw from movement where source=?", (source,))])
+            return bank_state()
         if op == "demo":
             if not is_demo() or settings() or db.execute("select 1 from movement").fetchone():
                 raise ValueError()
