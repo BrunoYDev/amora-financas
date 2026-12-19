@@ -1,0 +1,131 @@
+"""Local planning persistence. Bank movements remain read-only."""
+import json
+import uuid
+from datetime import date, datetime, timezone
+
+LIMIT = 10**13
+
+def migrate(db):
+    db.execute("PRAGMA foreign_keys=ON")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS planning_entity(
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, revision INTEGER NOT NULL,
+            payload TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS planning_revision(
+            entity_id TEXT NOT NULL REFERENCES planning_entity(id),
+            revision INTEGER NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL,
+            PRIMARY KEY(entity_id,revision))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS planning_link(
+            id TEXT PRIMARY KEY, entity_id TEXT NOT NULL REFERENCES planning_entity(id),
+            occurrence_id TEXT NOT NULL, movement_id TEXT NOT NULL REFERENCES movement(id),
+            amount INTEGER NOT NULL CHECK(amount>0), role TEXT NOT NULL, status TEXT NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS planning_link_entity ON planning_link(entity_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS planning_link_movement ON planning_link(movement_id)")
+
+def require(ok):
+    if not ok:
+        raise ValueError("Planejamento inválido")
+
+def ident(v):
+    require(isinstance(v,str) and len(v)==36)
+    require(str(uuid.UUID(v))==v)
+    return v
+
+def integer(v, low=0, high=LIMIT):
+    require(type(v) is int and low<=v<=high)
+    return v
+
+def fields(v, required, optional=()):
+    require(isinstance(v,dict) and set(required)<=set(v)<=set(required)|set(optional))
+
+def label(v):
+    require(isinstance(v,str) and 0<len(v.strip())<=120)
+
+def day(v):
+    require(isinstance(v,str) and len(v)==10)
+    require(date.fromisoformat(v).isoformat()==v)
+
+def amount_range(v):
+    fields(v,("min","typical","max"))
+    for n in v.values(): integer(n)
+    require(v["min"]<=v["typical"]<=v["max"])
+
+def schedule(p, key):
+    require((key in p)!=("recurrence" in p))
+    if key in p: day(p[key])
+    else:
+        r=p["recurrence"]
+        fields(r,("startDate","intervalMonths","day"),("endDate",))
+        day(r["startDate"]); integer(r["intervalMonths"],1,120); integer(r["day"],1,31)
+        if "endDate" in r:
+            day(r["endDate"]); require(r["endDate"]>=r["startDate"])
+
+def validate(kind,p):
+    # Foundation supports income and commitment; remaining kinds are enabled
+    # with their domain rules in subsequent modules, not as arbitrary JSON.
+    if kind=="income":
+        fields(p,("label","category","amountRange","certainty"),("expectedDate","recurrence","endDate"))
+        require(p["category"] in ("salary","variable","bonus","refund","other"))
+        require(p["certainty"] in ("expected","uncertain"))
+        schedule(p,"expectedDate")
+        if "endDate" in p:
+            day(p["endDate"])
+            require(p["endDate"]>= (p.get("expectedDate") or p["recurrence"]["startDate"]))
+    elif kind=="commitment":
+        fields(p,("label","category","amountRange","paymentMethod"),("dueDate","recurrence","legacyPlanKey","cardRef"))
+        label(p["category"])
+        require(p["paymentMethod"] in ("cash","card","unknown"))
+        schedule(p,"dueDate")
+        for k in ("legacyPlanKey","cardRef"):
+            if k in p: label(p[k])
+        if "legacyPlanKey" in p: require(p["legacyPlanKey"].startswith("plan:"))
+        if "cardRef" in p: require(p["paymentMethod"]=="card")
+    else:
+        raise ValueError("Tipo de planejamento ainda indisponível")
+    label(p["label"]); amount_range(p["amountRange"])
+
+def entity(row):
+    return dict(id=row[0],kind=row[1],revision=row[2],payload=json.loads(row[3]),archived=bool(row[4]))
+
+def state(db):
+    return dict(schemaVersion=1,entities=[entity(r) for r in db.execute(
+        "SELECT id,kind,revision,payload,archived FROM planning_entity ORDER BY id")],
+        links=[dict(zip(("id","entityId","occurrenceId","movementId","amount","role","status"),r))
+               for r in db.execute("SELECT id,entity_id,occurrence_id,movement_id,amount,role,status FROM planning_link ORDER BY id")])
+
+def action(db,p):
+    op=p["op"]
+    if op=="planningState":
+        fields(p,("op",)); return state(db)
+    if op not in ("planningSave","planningArchive"):
+        raise ValueError("Operação de planejamento ainda indisponível")
+    fields(p,("op","id","expectedRevision","kind","payload") if op=="planningSave" else ("op","id","expectedRevision"))
+    key=ident(p["id"]); expected=integer(p["expectedRevision"],0,2**31-2)
+    db.execute("BEGIN IMMEDIATE")
+    old=db.execute("SELECT id,kind,revision,payload,archived FROM planning_entity WHERE id=?",(key,)).fetchone()
+    previous=entity(old) if old else None
+    if op=="planningSave":
+        kind=p["kind"]; payload=p["payload"]; validate(kind,payload)
+        if kind=="commitment" and "legacyPlanKey" in payload:
+            require(db.execute("SELECT 1 FROM settings WHERE id=?",(payload["legacyPlanKey"],)).fetchone() is not None)
+        archived=False
+        if previous: require(previous["kind"]==kind)
+    else:
+        require(previous is not None)
+        kind=previous["kind"]; payload=previous["payload"]; archived=True
+    actual=previous["revision"] if previous else 0
+    if previous and actual==expected+1 and previous["payload"]==payload and previous["archived"]==archived:
+        return dict(entity=previous)
+    if actual!=expected:
+        return dict(conflict=True,current=previous)
+    require(not previous or not previous["archived"])
+    revision=actual+1
+    raw=json.dumps(payload,ensure_ascii=False,sort_keys=True,allow_nan=False)
+    if previous:
+        db.execute("UPDATE planning_entity SET revision=?,payload=?,archived=? WHERE id=?",(revision,raw,int(archived),key))
+    else:
+        db.execute("INSERT INTO planning_entity VALUES(?,?,?,?,?)",(key,kind,revision,raw,int(archived)))
+    result=dict(id=key,kind=kind,revision=revision,payload=payload,archived=archived)
+    db.execute("INSERT INTO planning_revision VALUES(?,?,?,?)",(key,revision,json.dumps(result,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
+    return dict(entity=result)

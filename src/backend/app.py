@@ -1,4 +1,4 @@
-import automation, time, fcntl, hmac
+import automation, planning, time, fcntl, hmac
 from http.cookies import SimpleCookie
 scheduler = None
 push_key = None
@@ -35,6 +35,8 @@ def init(folder):
     create table if not exists movement(id text primary key,raw text,source text);
     create table if not exists settings(id text primary key,value text);
     """)
+
+    planning.migrate(db)
 
 
 def put(k, v):
@@ -176,6 +178,8 @@ def action(p):
         return dict(running=running,ticket=ticket,manual=state.get("manualResult"),checked=state.get("checked",0),attempt=state.get("attempt",0),
                     error=bool(state.get("error")),configured=scheduler.configured())
     with db:
+        if op.startswith("planning"):
+            return planning.action(db,p)
         if op == "state":
             sandbox = is_demo()
             source = "demo" if sandbox else "pluggy"
