@@ -151,3 +151,5 @@ Alertas inteiros acionam modal de detalhes; projeções em carrossel horizontal 
 Alertas exibem mês MM/AAAA; última parcela identifica compra, cartão/conta e número da parcela com origem no agrupamento existente. Cache 53; testes de motor e navegador aprovados.
 
 Cache 54: modal de última parcela estruturado; glossário de possível falta e memória de cálculo cronológica com saldo inicial, entradas, saídas e menor saldo. Sem alteração da matemática. Testes motor e Chromium aprovados.
+
+Cache 55: salário previsto pelo dia coincidente e valor semelhante (10%) em dois meses consecutivos, incluindo mês atual; sem duplicar salário recebido. Atalho divisão e importação explícita de conta prevista com legacyPlanKey; cartão redundante oculto quando saldo abre contas.

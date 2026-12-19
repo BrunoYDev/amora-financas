@@ -189,3 +189,7 @@ assert.ok(!project(distantData,{entities:[external],links:[{...externalLink,move
 
 const unlinkedImport=project({...billedData,rows:[installmentPurchase]},{entities:[imported],links:[]},{horizon:3});
 assert.deepEqual(unlinkedImport.periods.map(p=>p.obligations),[10000,10000,10000]);
+
+const dayOneData={...data,rows:[{...received,id:"nov1",date:"2026-11-01",a:236347},{...received,id:"dec1",date:"2026-12-01",a:236347}]};
+const janSalary=project(dayOneData,{entities:[],links:[]},{horizon:2}).periods[1].events.find(e=>e.id==="salary:2027-01");
+assert.equal(janSalary.date,"2027-01-01");assert.equal(janSalary.amount,236347);

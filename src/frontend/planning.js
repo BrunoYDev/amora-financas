@@ -217,8 +217,15 @@ function project(data,state={entities:[],links:[]},options={}){
     if(c.date.length===7)assumptions.push("card_due_day_unknown:"+c.account);
     add("card:"+i,date,c.cost,"out",c.estimated?"estimate":"bank",[c.account],c.estimated?"expected":"known",c.name+" · "+c.account);
   }
-  const wages=[1,2,3].map(i=>current.all.filter(x=>x.kind==="Salário"&&x.status==="confirmado"&&x.date.startsWith(shift(month,-i))).reduce((n,x)=>checked(n+x.income),0));
-  const wage=Math.min(...wages), steady=wage>0&&Math.max(...wages)<=wage*1.25;
+  const salaryRows=current.all.filter(x=>x.kind==="Salário"&&x.status==="confirmado"&&!x.ownTransfer&&!x.ownTransferReview&&x.income>0);
+  const salarySamples=[0,1,2,3].map(i=>salaryRows.filter(x=>x.date.startsWith(shift(month,-i))));
+  const pairs=[];
+  for(let i=0;i<salarySamples.length-1;i++)for(const a of salarySamples[i])for(const b of salarySamples[i+1]){
+    const day=Number(a.date.slice(-2)),other=Number(b.date.slice(-2));
+    if(day===other&&Math.max(a.income,b.income)<=Math.min(a.income,b.income)*1.10)
+      pairs.push({day,wage:Math.min(a.income,b.income),i});
+  }
+  const pattern=pairs.sort((a,b)=>a.i-b.i||a.day-b.day||b.wage-a.wage)[0];
   for(let i=0;i<horizon;i++){
     const key=shift(month,i), view=i?model(data,key,current.all):current;
     for(const x of view.open){
@@ -229,9 +236,9 @@ function project(data,state={entities:[],links:[]},options={}){
       add("pending:"+x.id,x.date,-x.a,"out","bank",[x.id],"expected",x.person||x.name);
     if(view.left)add("goal:"+key,civil(key,31),view.left,"out","user",[],"expected","Reserva para metas");
     const explicit=entities.some(e=>e.kind==="income"&&e.payload.category==="salary"&&occurrences(e,key+"-01",shift(key,1)+"-01").length);
-    if(i&&steady&&!explicit){
-      add("salary:"+key,civil(key,31),wage,"in","estimate",[],"expected","Salário estimado (último dia do mês)");
-      assumptions.push("salary_at_month_end:"+key);
+    if(i&&pattern&&!explicit){
+      add("salary:"+key,civil(key,pattern.day),pattern.wage,"in","estimate",[],"expected","Salário estimado (dia "+pattern.day+" pelo histórico)");
+      assumptions.push("salary_historical_day:"+key);
     }
   }
   events.sort((a,b)=>a.date.localeCompare(b.date)||(a.direction===b.direction?a.id.localeCompare(b.id):a.direction==="out"?-1:1));

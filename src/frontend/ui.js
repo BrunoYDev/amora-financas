@@ -731,7 +731,7 @@ function home(){
     shortcut("Repetidos",art.repeat,()=>showByPerson("Gastos repetidos",spent.filter(x=>x.cost>0),x=>x.cost,true))+'</div>'+
     '<section class="analysis"><div class="caption"><h2>Onde mais gastei</h2>'+btn("Ver tudo",()=>modal("Por categoria",groups(spent)),"link")+'</div>'+chart+'</section>'+
     '<section class="routes">'+
-    (card?route("Cartões",art.card,"",position):"")+
+    (card&&!showBalance?route("Cartões",art.card,"",position):"")+
     route("Quanto posso gastar?",art.wallet,"Débito e crédito",()=>{m=D.today.slice(0,7);go(6)})+
     route("Contas previstas",icons[2],next?"Dia "+next.due.slice(-2)+" · "+privateMoney(M.due):"Sem vencimentos",()=>go(2))+
     (hasTarget(M.goal)&&free!=null?route("Quanto pode sobrar",icons[3],privateMoney(free),()=>modal("Quanto pode sobrar",calc())):"")+
@@ -2145,9 +2145,9 @@ async function loadAdvanced(){
     content.innerHTML='<nav class="advanced-nav" aria-label="Seções do planejamento">'+[["overview","Resumo"],["entries","Previsões"],["details","Organizar"]].map(([id,label])=>btn(label,()=>{advancedSection=id;showAdvancedSection();},advancedSection===id?"primary":"")).join("")+'</nav><section data-advanced-section="overview"><div class="goal-actions">'+
       [["conservative","Cauteloso"],["central","Provável"],["favorable","Favorável"]].map(([id,label])=>btn(label,()=>{advancedMode=id;loadAdvanced();},advancedMode===id?"primary":"")).join("")+'</div>'+
       '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
-      helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["Possível falta","Valor necessário para evitar saldo negativo durante o mês, considerando saldo acumulado, receitas e pagamentos por data. Salário automático estimado no último dia; pagamentos no mesmo dia entram primeiro. Não é necessariamente o déficit final."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
+      helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["Possível falta","Valor necessário para evitar saldo negativo durante o mês, considerando saldo acumulado, receitas e pagamentos por data. Salário automático estimado pela data habitual identificada no histórico; pagamentos no mesmo dia entram primeiro. Não é necessariamente o déficit final."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
       (result.warnings.length?'<p>Dados a conferir</p>':"")+
-      advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
+      btn("Divisão de despesas",()=>{advancedSection="details";showAdvancedSection();})+advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
       '</section><section data-advanced-section="entries"><h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+(e.payload.purchaseRef?"":btn("Editar",()=>advancedForm(e.kind,e)))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
       '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+btn("Usar compra parcelada",()=>importPurchase(state))+'</div></section><section data-advanced-section="details">'+advancedExtras(state,result)+'</section>';
     showAdvancedSection();
@@ -2225,7 +2225,7 @@ function advancedExtras(state,result){
     const suggestion=AmoraPlanning.splitSuggestion(D,p);
     const adjust=suggestion?btn("Revisar nova proporção",()=>modal("Atualizar divisão?",'<p>'+E((suggestion.weight/100).toFixed(2))+'% para você · '+E(money(suggestion.salary))+' de salário identificado.</p>',()=>advancedSave("planningSave",{id:e.id,kind:e.kind,expectedRevision:e.revision,payload:{...p,incomeBasis:{...p.incomeBasis,self:suggestion.salary},participants:p.participants.map(x=>({...x,weightBps:x.id===p.selfId?suggestion.weight:10000-suggestion.weight}))}}),"Confirmar")):"";
     return card(name(p.commitmentRef),adjust+row("Sua parte",money(split?.personal))+row("Pagamento por você",money(split?.disbursement))+row("Reembolso previsto",money(split?.refund)),e,()=>sharedForm(expenses,e));
-  }).join("")+btn("+ Dividir despesa",()=>sharedForm(expenses));
+  }).join("")+btn("+ Dividir despesa",()=>sharedForm(expenses))+btn("Usar conta prevista",()=>importSharedPlan(expenses));
   html+=helpHead('Destinação de receitas',[['Destinação','Reserva virtual para um compromisso, sem movimentar dinheiro.'],['Prioridade','Menor número recebe primeiro.']])+live.filter(e=>e.kind==="allocation").map(e=>{
     const a=result.allocations.find(x=>x.id===e.id);
     return card(name(e.payload.sourceRef)+" → "+name(e.payload.targetRef),row("Reservado no plano",money(a?.assigned))+row("Falta destinar",money(a?.shortfall)),e,()=>allocationForm(incomes,expenses,e));
@@ -2245,8 +2245,18 @@ function advancedExtras(state,result){
   }).join("")+btn("+ Salvar cenário",()=>scenarioForm([...incomes,...expenses]));
   return html;
 }
+function importSharedPlan(expenses){
+  const existing=new Set(expenses.map(e=>e.payload.legacyPlanKey));
+  const plans=Object.entries(D.s).filter(([k,p])=>k.startsWith("plan:")&&!existing.has(k)&&p&&Number.isSafeInteger(p.lo)&&Number.isSafeInteger(p.hi)&&p.lo>=0&&p.hi>=p.lo&&/^\d{4}-\d{2}$/.test(p.start||"")&&Number.isInteger(p.day)&&p.day>=1&&p.day<=31);
+  if(!plans.length)return alert("Não há outras contas previstas para usar. Você pode criar um compromisso em Previsões.");
+  modal("Usar conta prevista",sel("target","Conta",plans.map(([k,p])=>[k,p.name]))+'<p>A conta existente será usada no planejamento avançado sem contar o valor duas vezes. Depois, escolha Dividir despesa.</p>',async f=>{
+    const [key,p]=plans.find(([k])=>k===f.target);
+    const start=p.start+"-01";
+    await advancedSave("planningSave",{id:crypto.randomUUID(),kind:"commitment",expectedRevision:0,payload:{label:p.name,category:p.cat||"Outros",amountRange:{min:p.lo,typical:p.hi,max:p.hi},paymentMethod:"cash",legacyPlanKey:key,recurrence:{startDate:start,day:p.day,intervalMonths:1}}});
+  },"Usar conta");
+}
 function sharedForm(expenses,e){
-  if(!expenses.length)return alert("Cadastre um compromisso primeiro.");
+  if(!expenses.length)return importSharedPlan(expenses);
   const p=e?.payload||{}, salary=AmoraPlanning.salaryBasis(D), self=p.participants?.find(x=>x.id===p.selfId), other=p.participants?.find(x=>x.id!==p.selfId);
   modal("Dividir despesa",sel("target","Compromisso",expenses.map(x=>[x.id,x.payload.label]),p.commitmentRef)+
     field("other","Outra pessoa",other?.label||"","required maxlength=120")+
@@ -2315,7 +2325,7 @@ function advancedActionDetails(a,result){
     if(balance<lowest){lowest=balance;lowDate=e.date;}
     return '<article class="plan-piece">'+row(E(e.label||"Previsão"),(e.direction==="in"?"+":"−")+money(e.amount))+row("Data",E(isoDateBR(e.date)))+row("Saldo após",money(balance))+'<small>'+E(e.provenance==="estimate"?"Estimativa":e.provenance==="bank"?"Dados bancários":"Planejamento")+'</small></article>';
   });
-  return '<article class="plan-piece">'+row("Saldo inicial do mês",money(p.openingCash))+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo final previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+row("Possível falta",money(a.amount))+row("Quando",lowDate?E(isoDateBR(lowDate)):"Já no início do mês")+'</article><p>O saldo inicial inclui os meses anteriores. A falta cobre o menor saldo negativo, não necessariamente o saldo final. Salário automático previsto no último dia; pagamentos no mesmo dia são considerados primeiro.</p><details class="advanced-range"><summary>Ver cálculo por movimentação ('+lines.length+')</summary>'+lines.join("")+'</details>';
+  return '<article class="plan-piece">'+row("Saldo inicial do mês",money(p.openingCash))+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo final previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+row("Possível falta",money(a.amount))+row("Quando",lowDate?E(isoDateBR(lowDate)):"Já no início do mês")+'</article><p>O saldo inicial inclui os meses anteriores. A falta cobre o menor saldo negativo, não necessariamente o saldo final. Salário automático previsto pela data habitual identificada no histórico; pagamentos no mesmo dia são considerados primeiro.</p><details class="advanced-range"><summary>Ver cálculo por movimentação ('+lines.length+')</summary>'+lines.join("")+'</details>';
 }
 function advancedActions(result){
   return '<h3>O que merece atenção</h3>'+(result.actions.length?result.actions.map(a=>{
