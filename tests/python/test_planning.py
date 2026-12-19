@@ -160,7 +160,15 @@ class Planning(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     app.action(dict(req,id=str(uuid.uuid4()),linkId=str(uuid.uuid4())))
                 self.assertEqual(len(app.action(dict(op="planningState"))["entities"]),1)
-                e=result["entity"]
+                with app.db:
+                    app.save([dict(tx,a=-11000)],"pluggy")
+                refreshed=app.action(dict(op="planningState"))
+                e=refreshed["entities"][0]
+                self.assertEqual(e["payload"]["amountRange"]["typical"],33000)
+                self.assertEqual(e["revision"],result["entity"]["revision"]+1)
+                self.assertEqual(refreshed["links"][0]["status"],"review")
+                self.assertEqual(refreshed["links"][0]["amount"],10000)
+                self.assertEqual(app.action(dict(op="planningState"))["entities"][0]["revision"],e["revision"])
                 app.action(dict(op="planningUnlink",id=req["linkId"],entityId=e["id"],expectedRevision=e["revision"]))
                 with self.assertRaises(ValueError):
                     app.action(dict(op="planningSave",id=e["id"],expectedRevision=e["revision"]+1,kind="commitment",payload=dict(e["payload"],amountRange=dict(min=1,typical=1,max=1))))

@@ -178,6 +178,23 @@ process.stdout.write(JSON.stringify({salary:planning.salaryBasis(data),group:gro
     except (OSError,subprocess.SubprocessError,ValueError):
         raise ValueError("Classificação bancária indisponível") from None
 
+def refresh_imported_totals(db,bank_state,web):
+    # Only bank-derived totals may change; never rewrite movement evidence.
+    for e in state(db)["entities"]:
+        p=e["payload"]
+        if e["archived"] or not p.get("purchaseRef"): continue
+        try:
+            group=classify(bank_state,web,p["purchaseRef"])["group"]
+        except ValueError:
+            continue
+        if not group or group["account"]!=p["cardRef"] or group["date"]!=p["dueDate"]: continue
+        total=group["total"]
+        if type(total) is not int or not 0<total<=10**13 or total==p["amountRange"]["typical"]: continue
+        p["amountRange"]=dict(min=total,typical=total,max=total)
+        e["revision"]+=1
+        db.execute("UPDATE planning_entity SET revision=?,payload=? WHERE id=?",(e["revision"],json.dumps(p,ensure_ascii=False),e["id"]))
+        db.execute("INSERT INTO planning_revision VALUES(?,?,?,?)",(e["id"],e["revision"],json.dumps(e,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
+
 def action(db,p,bank_state,web, nested=False):
     op=p["op"]
     if op=="planningImportPurchase":
@@ -196,7 +213,7 @@ def action(db,p,bank_state,web, nested=False):
         action(db,dict(op="planningSave",id=key,expectedRevision=0,kind="commitment",payload=payload),bank_state,web,True)
         return link_action(db,dict(op="planningLink",id=link,entityId=key,expectedRevision=1,occurrenceId=key+":"+group["date"],movementId=movement,amount=abs(tx["a"]),role="payment"),bank_state,web,True)
     if op=="planningState":
-        fields(p,("op",)); return state(db)
+        fields(p,("op",)); db.execute("BEGIN IMMEDIATE"); refresh_imported_totals(db,bank_state,web); return state(db)
     if op=="planningApplyScenario":
         return apply_scenario(db,p)
     if op in ("planningLink","planningUnlink"):
