@@ -165,7 +165,7 @@ const data=JSON.parse(fs.readFileSync(0,'utf8'));
 const engine=require(path.join(process.argv[1],'engine.js'));
 const planning=require(path.join(process.argv[1],'planning.js'));
 const row=process.argv[2]?engine.model(data,data.today.slice(0,7)).all.find(x=>x.id===process.argv[2]):null;
-process.stdout.write(JSON.stringify({salary:planning.salaryBasis(data),row:row?{ownTransfer:!!row.ownTransfer,ownTransferReview:!!row.ownTransferReview}:null}));
+process.stdout.write(JSON.stringify({salary:planning.salaryBasis(data),row:row?{ownTransfer:!!row.ownTransfer,ownTransferReview:!!row.ownTransferReview,invalidCard:!!(row.cancelledInstallment||row.cancelReview||row.supersededBy)}:null}));
 """
     try:
         result=subprocess.run(["node","-e",script,str(web),movement or ""],input=json.dumps(bank_state()),text=True,capture_output=True,timeout=10,check=True)
@@ -285,12 +285,12 @@ def link_action(db,p,bank_state,web):
         require(raw is not None and raw[1]=="pluggy")
         tx=json.loads(raw[0]); require(tx.get("status")=="confirmado")
         if tx.get("card"):
-            require(role=="payment" and payload.get("paymentMethod")=="card" and payload.get("cardRef")==tx.get("account") and not tx.get("part") and (not share or share["payerId"]==share["selfId"]))
+            require(role=="payment" and payload.get("paymentMethod")=="card" and payload.get("cardRef")==tx.get("account") and (not share or share["payerId"]==share["selfId"]))
             cards=bank_state()["s"].get("bankSnapshot",{}).get("accounts",[])
             require(bool(tx.get("billId")) and any(a.get("card") and a.get("name")==tx.get("account") and any(b.get("id")==tx["billId"] and type(b.get("remaining")) is int and b["remaining"]>=0 for b in a.get("bills",[])) for a in cards))
         elif role=="payment": require(payload.get("paymentMethod")!="card")
         classified=classify(bank_state,web,movement)["row"]
-        require(classified is not None and not classified["ownTransfer"] and not classified["ownTransferReview"])
+        require(classified is not None and not classified["ownTransfer"] and not classified["ownTransferReview"] and not classified["invalidCard"])
         value=tx.get("a"); require(type(value) is int and (value>0 if role in ("income","refund") else value<0))
         require(tx.get("kind") not in ("Fatura","Estorno","Transferência","Interna","Resgate","Revisar"))
         # Raw transfer classifications are not sufficient to prove external ownership.

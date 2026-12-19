@@ -109,3 +109,12 @@ for(const month of ["2027-01","2027-02"]){
  assert.deepEqual(fast.pending,normal.pending);
  assert.equal(fast.left,normal.left);
 }
+
+// A confirmed installment settles only its own amount, never the purchase total.
+const installmentPurchase={...purchase,kind:"Parcela",part:"1/3",name:"Loja teste",purchaseDate:"2026-12-01"};
+const installmentShared=project({...billedData,rows:[installmentPurchase]},{entities:[cardExpense,cardShare],links:[cardLink]},{horizon:1});
+assert.equal(installmentShared.periods[0].obligations,10000);
+assert.equal(installmentShared.periods[0].expectedInflows,6300);
+const largerCommitment={...cardExpense,payload:{...cardExpense.payload,amountRange:range(30000,30000,30000)}};
+const partialInstallment=project({...billedData,rows:[installmentPurchase]},{entities:[largerCommitment,cardShare],links:[cardLink]},{horizon:1});
+assert.equal(partialInstallment.periods[0].obligations,30000);
