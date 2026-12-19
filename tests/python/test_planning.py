@@ -68,6 +68,8 @@ class Planning(unittest.TestCase):
             app.action(dict(op="planningSave",id=str(uuid.uuid4()),expectedRevision=0,kind="scenario",payload=scenario))
             app.action(dict(op="planningUnlink",id=link["id"],entityId=key,expectedRevision=3))
             self.assertEqual(len(app.action(dict(op="planningState"))["links"]),1)
+            with self.assertRaises(ValueError):
+                app.action(dict(op="planningArchive",id=key,expectedRevision=4))
             self.assertEqual(app.action(dict(op="state"))["rows"][0]["a"],100)
             app.db.close()
 

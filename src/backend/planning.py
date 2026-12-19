@@ -200,8 +200,17 @@ def action(db,p):
     if actual!=expected:
         return dict(conflict=True,current=previous)
     require(not previous or not previous["archived"])
-    if previous and op=="planningSave" and previous["payload"]!=payload:
+    if archived or not previous or previous["payload"]!=payload:
         require(not db.execute("SELECT 1 FROM planning_link WHERE entity_id=?",(key,)).fetchone())
+        if kind=="sharedExpense":
+            refs={payload["commitmentRef"]}
+            if previous: refs.add(previous["payload"]["commitmentRef"])
+            for ref in refs:
+                require(not db.execute("SELECT 1 FROM planning_link WHERE entity_id=?",(ref,)).fetchone())
+        if archived and kind in ("income","commitment"):
+            for other in state(db)["entities"]:
+                if not other["archived"] and other["kind"] in ("sharedExpense","allocation"):
+                    require(key not in [other["payload"].get(k) for k in ("commitmentRef","sourceRef","targetRef")])
     revision=actual+1
     raw=json.dumps(payload,ensure_ascii=False,sort_keys=True,allow_nan=False)
     if previous:
