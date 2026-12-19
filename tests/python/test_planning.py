@@ -142,3 +142,20 @@ class Planning(unittest.TestCase):
             self.assertEqual(restored.execute("SELECT value FROM settings").fetchone()[0],'"Teste"')
             self.assertIsNone(restored.execute("SELECT name FROM sqlite_master WHERE name='planning_entity'").fetchone())
             restored.close()
+
+    def test_import_purchase(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app.init(tmp)
+            try:
+                tx=dict(id="pluggy:c:1",a=-10000,card=True,account="Cartao",kind="Parcela",cat="Shopping",name="Loja teste",part="1/3",date="2026-12-01",purchaseDate="2026-12-01",status="confirmado",billId="b")
+                with app.db:
+                    app.save([tx],"pluggy")
+                    app.put("bankSnapshot",dict(asof="2026-12-19",accounts=[dict(name="Cartao",card=True,bills=[dict(id="b",close="2026-12-10",due="2026-12-17",remaining=10000)])]))
+                req=dict(op="planningImportPurchase",id=str(uuid.uuid4()),linkId=str(uuid.uuid4()),movementId=tx["id"])
+                result=app.action(req)
+                self.assertEqual(result["entity"]["payload"]["amountRange"]["typical"],30000)
+                self.assertEqual(app.action(dict(op="planningState"))["links"][0]["amount"],10000)
+                with self.assertRaises(ValueError):
+                    app.action(dict(req,id=str(uuid.uuid4()),linkId=str(uuid.uuid4())))
+                self.assertEqual(len(app.action(dict(op="planningState"))["entities"]),1)
+            finally: app.db.close()

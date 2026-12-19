@@ -105,3 +105,6 @@ Reutiliza grupo existente a partir de parcela integral vinculada. Se grupo únic
 
 ## Sugestão de compra parcelada existente
 Conciliação de compromisso único sugere grupo identificado pelo motor quando cartão, total e data da compra (janela de três dias) correspondem, sem ambiguidade interna ou vínculos concorrentes. Interface mostra total e número de parcelas, confirma apenas a parcela âncora real; não exige redigitar valores. Não cria compromisso diretamente a partir de compra, nem resolve compras antigas neste incremento. Cache 39.
+
+## Importação direta de compra parcelada
+Botão Usar compra parcelada seleciona grupo existente, sem campos de valor/data/cartão. Backend recebe apenas IDs, deriva compromisso e vínculo âncora via motor comum em uma transação, rejeita grupos já vinculados. Permite adicionar divisão inicial com usuário pagador após vínculo de pagamento. Identificador de movimento passa por stdin, não argv. Teste backend de importação e duplicidade aprovado (28 Python), planejamento e Chromium aprovados. Limitações: grupos sem fatura conhecida, compras antigas e revalidação integral ainda pendentes; UI de importação não exercitada especificamente pelo teste Chromium. Cache 40.

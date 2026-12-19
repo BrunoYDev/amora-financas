@@ -161,20 +161,37 @@ def classify(bank_state,web,movement=None):
     # Same pure engine as the UI, no network, no shell, no private data in arguments.
     script = """
 const fs=require('node:fs'), path=require('node:path');
-const data=JSON.parse(fs.readFileSync(0,'utf8'));
+const {data,movement}=JSON.parse(fs.readFileSync(0,'utf8'));
 const engine=require(path.join(process.argv[1],'engine.js'));
 const planning=require(path.join(process.argv[1],'planning.js'));
-const row=process.argv[2]?engine.model(data,data.today.slice(0,7)).all.find(x=>x.id===process.argv[2]):null;
-process.stdout.write(JSON.stringify({salary:planning.salaryBasis(data),row:row?{ownTransfer:!!row.ownTransfer,ownTransferReview:!!row.ownTransferReview,invalidCard:!!(row.cancelledInstallment||row.cancelReview||row.supersededBy)}:null}));
+const view=engine.model(data,data.today.slice(0,7));
+const row=movement?view.all.find(x=>x.id===movement):null;
+const item=row&&view.installmentByRow.get(row.id);
+const group=item&&view.installmentGroupMap.get(item.groupId);
+process.stdout.write(JSON.stringify({salary:planning.salaryBasis(data),group:group&&!group.ambiguous&&!group.cancelled&&!group.cancelReview?{total:group.totalCost,label:group.person,date:group.purchaseDate||group.firstRealDate,category:row.cat,account:row.account,ids:group.items.filter(i=>i.row).map(i=>i.row.id)}:null,row:row?{ownTransfer:!!row.ownTransfer,ownTransferReview:!!row.ownTransferReview,invalidCard:!!(row.cancelledInstallment||row.cancelReview||row.supersededBy)}:null}));
 """
     try:
-        result=subprocess.run(["node","-e",script,str(web),movement or ""],input=json.dumps(bank_state()),text=True,capture_output=True,timeout=10,check=True)
+        result=subprocess.run(["node","-e",script,str(web)],input=json.dumps(dict(data=bank_state(),movement=movement)),text=True,capture_output=True,timeout=10,check=True)
         return json.loads(result.stdout)
     except (OSError,subprocess.SubprocessError,ValueError):
         raise ValueError("Classificação bancária indisponível") from None
 
-def action(db,p,bank_state,web):
+def action(db,p,bank_state,web, nested=False):
     op=p["op"]
+    if op=="planningImportPurchase":
+        fields(p,("op","id","movementId","linkId"))
+        key=ident(p["id"]); link=ident(p["linkId"]); movement=p["movementId"]
+        require(isinstance(movement,str) and 0<len(movement)<=512)
+        db.execute("BEGIN IMMEDIATE")
+        group=classify(bank_state,web,movement)["group"]
+        require(group is not None)
+        require(not any(db.execute("SELECT 1 FROM planning_link WHERE movement_id=?",(mid,)).fetchone() for mid in group["ids"]))
+        raw=db.execute("SELECT raw FROM movement WHERE id=? AND source='pluggy'",(movement,)).fetchone()
+        require(raw is not None)
+        tx=json.loads(raw[0]); total=integer(group["total"],1)
+        payload=dict(label=group["label"][:120],category=group["category"] or "Outros",amountRange=dict(min=total,typical=total,max=total),paymentMethod="card",cardRef=group["account"],dueDate=group["date"])
+        action(db,dict(op="planningSave",id=key,expectedRevision=0,kind="commitment",payload=payload),bank_state,web,True)
+        return link_action(db,dict(op="planningLink",id=link,entityId=key,expectedRevision=1,occurrenceId=key+":"+group["date"],movementId=movement,amount=abs(tx["a"]),role="payment"),bank_state,web,True)
     if op=="planningState":
         fields(p,("op",)); return state(db)
     if op=="planningApplyScenario":
@@ -185,7 +202,7 @@ def action(db,p,bank_state,web):
         raise ValueError("Operação de planejamento ainda indisponível")
     fields(p,("op","id","expectedRevision","kind","payload") if op=="planningSave" else ("op","id","expectedRevision"))
     key=ident(p["id"]); expected=integer(p["expectedRevision"],0,2**31-2)
-    db.execute("BEGIN IMMEDIATE")
+    if not nested: db.execute("BEGIN IMMEDIATE")
     old=db.execute("SELECT id,kind,revision,payload,archived FROM planning_entity WHERE id=?",(key,)).fetchone()
     previous=entity(old) if old else None
     if op=="planningSave":
@@ -234,7 +251,8 @@ def action(db,p,bank_state,web):
             refs={payload["commitmentRef"]}
             if previous: refs.add(previous["payload"]["commitmentRef"])
             for ref in refs:
-                require(not db.execute("SELECT 1 FROM planning_link WHERE entity_id=?",(ref,)).fetchone())
+                links=db.execute("SELECT role FROM planning_link WHERE entity_id=?",(ref,)).fetchall()
+                require(not links or (not previous and payload["payerId"]==payload["selfId"] and all(x[0]=="payment" for x in links)))
         if archived and kind in ("income","commitment"):
             for other in state(db)["entities"]:
                 if not other["archived"] and other["kind"] in ("sharedExpense","allocation"):
@@ -249,11 +267,11 @@ def action(db,p,bank_state,web):
     db.execute("INSERT INTO planning_revision VALUES(?,?,?,?)",(key,revision,json.dumps(result,ensure_ascii=False),datetime.now(timezone.utc).isoformat()))
     return dict(entity=result)
 
-def link_action(db,p,bank_state,web):
+def link_action(db,p,bank_state,web,nested=False):
     op=p["op"]
     fields(p,("op","id","entityId","expectedRevision","occurrenceId","movementId","amount","role") if op=="planningLink" else ("op","id","entityId","expectedRevision"))
     key=ident(p["id"]); ref=ident(p["entityId"]); expected=integer(p["expectedRevision"],1,2**31-2)
-    db.execute("BEGIN IMMEDIATE")
+    if not nested: db.execute("BEGIN IMMEDIATE")
     row=db.execute("SELECT id,kind,revision,payload,archived FROM planning_entity WHERE id=?",(ref,)).fetchone()
     require(row is not None)
     e=entity(row); require(not e["archived"] and e["kind"] in ("income","commitment"))
