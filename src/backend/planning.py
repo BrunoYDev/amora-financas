@@ -239,7 +239,18 @@ def link_action(db,p):
         movement=p["movementId"]; require(isinstance(movement,str) and 0<len(movement)<=512)
         raw=db.execute("SELECT raw,source FROM movement WHERE id=?",(movement,)).fetchone()
         require(raw is not None and raw[1]=="pluggy")
-        tx=json.loads(raw[0]); require(tx.get("status")=="confirmado" and not tx.get("card"))
+        tx=json.loads(raw[0]); require(tx.get("status")=="confirmado")
+        if tx.get("card"):
+            require(role=="payment" and payload.get("paymentMethod")=="card" and payload.get("cardRef")==tx.get("account") and not tx.get("part") and not share)
+        elif role=="payment": require(payload.get("paymentMethod")!="card")
+        # Conservative server guard: potential cross-account pairs require review.
+        if not tx.get("card") and tx.get("kind")=="Pix":
+            for (other_raw,) in db.execute("SELECT raw FROM movement WHERE source='pluggy' AND id<>?",(movement,)):
+                other=json.loads(other_raw)
+                if other.get("card") or other.get("account")==tx.get("account") or other.get("a")!=-tx.get("a"): continue
+                if other.get("kind") not in ("Pix","Interna","Revisar"): continue
+                if abs((date.fromisoformat(other["date"])-date.fromisoformat(tx["date"])).days)<=1:
+                    require(False)
         value=tx.get("a"); require(type(value) is int and (value>0 if role in ("income","refund") else value<0))
         require(tx.get("kind") not in ("Fatura","Estorno","Transferência","Interna","Resgate","Revisar"))
         # Raw transfer classifications are not sufficient to prove external ownership.

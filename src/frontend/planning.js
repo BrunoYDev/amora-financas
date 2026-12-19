@@ -2,7 +2,7 @@
 (function(root){
 "use strict";
 const engine=typeof module!=="undefined"?require("./engine.js"):root.AmoraEngine;
-const {model,shift,cardPayments}=engine;
+const {model,shift,cardPayments,projectedCardDue}=engine;
 function checked(n){if(!Number.isSafeInteger(n))throw new RangeError("Valor fora do intervalo");return n;}
 function civil(month,day){
   const last=new Date(Date.parse(shift(month,1)+"-01T00:00:00Z")-86400000).getUTCDate();
@@ -70,14 +70,14 @@ function project(data,state={entities:[],links:[]},options={}){
     const row=current.all.find(x=>x.id===l.movementId);
     const entity=entities.find(x=>x.id===l.entityId);
     const total=(used.get(l.movementId)||0)+l.amount;
-    if(!row||!entity||row.status!=="confirmado"||row.card||row.ownTransfer||row.ownTransferReview||row.neutral||["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)||row.date>data.today||
+    if(!row||!entity||row.status!=="confirmado"||(row.card&&(l.role!=="payment"||entity.payload.paymentMethod!=="card"||entity.payload.cardRef!==row.account||row.part))||row.ownTransfer||row.ownTransferReview||row.neutral||["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)||row.date>data.today||
       (l.role!=="payment"?row.a<=0:row.a>=0)||total>Math.abs(row.a)||l.status!=="confirmed"){
       warnings.push("link_requires_review:"+l.id);balance=null;continue;
     }
     used.set(l.movementId,total);
     const occurrence=l.occurrenceId+(l.role==="refund"?":refund":"");
     settled.set(occurrence,checked((settled.get(occurrence)||0)+l.amount));
-    confirmedFlows.push({id:l.id,date:row.date,amount:l.amount,direction:l.role==="payment"?"out":"in",sourceRefs:[l.entityId,l.movementId]});
+    if(!row.card)confirmedFlows.push({id:l.id,date:row.date,amount:l.amount,direction:l.role==="payment"?"out":"in",sourceRefs:[l.entityId,l.movementId]});
   }
   const replaced=new Set(), shared=new Map(), splits=[];
   for(const e of entities.filter(e=>e.kind==="sharedExpense")){
@@ -98,7 +98,13 @@ function project(data,state={entities:[],links:[]},options={}){
         if(legacy?.link){warnings.push("legacy_payment_requires_reconciliation:"+k);balance=null;continue;}
       }
       let amount=range(p,dir);
-      if(p.paymentMethod==="card"||p.paymentMethod==="unknown"){amount=null;warnings.push("payment_date_unknown:"+o.id);}
+      let cashDate=o.date;
+      if(p.paymentMethod==="card"){
+        const card=(data.s.bankSnapshot?.accounts||[]).find(a=>a.card&&a.name===p.cardRef);
+        const due=card&&projectedCardDue(card,o.date);
+        if(due?.length===10)cashDate=due;
+        else if((settled.get(o.id)||0)<(amount??Infinity)){amount=null;warnings.push("payment_date_unknown:"+o.id);}
+      }else if(p.paymentMethod==="unknown"){amount=null;warnings.push("payment_date_unknown:"+o.id);}
       const share=shared.get(e.id);
       if(share&&amount!==null){
         const q=share.payload, parts=splitAmount(amount,q.participants), personal=parts[q.selfId], paidBySelf=q.payerId===q.selfId;
@@ -115,7 +121,7 @@ function project(data,state={entities:[],links:[]},options={}){
       if(amount!==null)amount=Math.max(0,amount-paid);
       if(amount===0)continue;
       if(o.date<data.today){warnings.push("past_occurrence_unreconciled:"+o.id);balance=null;}
-      add(o.id,o.date,amount,dir,"user",[e.id],p.certainty||"expected",paid?"partial":"open");
+      add(o.id,cashDate,amount,dir,"user",[e.id],p.certainty||"expected",paid?"partial":"open");
     }
     if((p.expectedDate||p.dueDate)<month+"-01" && (settled.get(e.id+":"+(p.expectedDate||p.dueDate))||0)<range(p,dir)){
       warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;
@@ -174,8 +180,8 @@ function project(data,state={entities:[],links:[]},options={}){
   const suggestions=[];
   for(const event of events.filter(e=>e.provenance==="user"&&e.amount>0&&entities.some(x=>x.id===e.sourceRefs[0]&&["income","commitment"].includes(x.kind)))){
     const candidates=current.all.filter(row=>row.status==="confirmado"&&!row.card&&!row.ownTransfer&&!row.ownTransferReview&&!["Estorno","Interna","Resgate","Revisar","Fatura"].includes(row.kind)&&row.date<=data.today&&
-      (event.direction==="in"?row.a>0:row.a<0)&&Math.abs(row.a)-(used.get(row.id)||0)===event.amount&&Math.abs(Date.parse(row.date)-Date.parse(event.date))<=3*86400000);
-    if(candidates.length)suggestions.push({occurrenceId:event.id.replace(/:refund$/,""),entityId:event.sourceRefs[0],role:event.id.endsWith(":refund")?"refund":event.direction==="in"?"income":"payment",amount:event.amount,candidates:candidates.map(x=>x.id),ambiguous:candidates.length!==1});
+      (event.direction==="in"?row.a>0:row.a<0)&&Math.abs(row.a)-(used.get(row.id)||0)>0&&Math.abs(row.a)-(used.get(row.id)||0)<=event.amount&&Math.abs(Date.parse(row.date)-Date.parse(event.date))<=3*86400000);
+    if(candidates.length)suggestions.push({occurrenceId:event.id.replace(/:refund$/,""),entityId:event.sourceRefs[0],role:event.id.endsWith(":refund")?"refund":event.direction==="in"?"income":"payment",amount:event.amount,candidates:candidates.map(x=>x.id),candidateAmounts:Object.fromEntries(candidates.map(x=>[x.id,Math.abs(x.a)-(used.get(x.id)||0)])),ambiguous:candidates.length!==1||Math.abs(candidates[0].a)-(used.get(candidates[0].id)||0)!==event.amount});
   }
   for(const suggestion of suggestions)if(suggestions.some(other=>other!==suggestion&&other.candidates.some(id=>suggestion.candidates.includes(id))))suggestion.ambiguous=true;
   return {asof,horizon,warnings,assumptions,periods,splits,allocations,suggestions,actions:[]};

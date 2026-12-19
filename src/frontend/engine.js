@@ -1063,12 +1063,18 @@ function funding(all,s){
 }
 
 // Assign the cash outflow to the invoice, independently of the ledger month.
+function projectedCardDue(card,date){
+  const cycle=[...(card.bills||[])].reverse().find(b=>b.close&&b.due);
+  if(!cycle)return shift(date.slice(0,7),1);
+  const diff=(Number(date.slice(0,4))-Number(cycle.close.slice(0,4)))*12+
+    Number(date.slice(5,7))-Number(cycle.close.slice(5,7));
+  return addMonthsClamped(cycle.due,diff+(date>addMonthsClamped(cycle.close,diff)?1:0));
+}
 function cardPayments(data,current){
   const month=data.today.slice(0,7), charges=[];
   const cards=(data.s.bankSnapshot?.accounts||[]).filter(a=>a.card);
   for(const card of cards){
     const bills=card.bills||[], last=bills.at(-1);
-    const cycle=[...bills].reverse().find(b=>b.close && b.due);
     const rows=current.all.filter(x=>x.card&&x.account===card.name);
     const items=current.installmentGroups.flatMap(g=>g.items).filter(x=>x.account===card.name);
     const billed=new Set(bills.map(b=>b.id));
@@ -1078,14 +1084,7 @@ function cardPayments(data,current){
         charges.push({key:b.due<month?month:b.due.slice(0,7),date:b.due,cost:b.remaining,
           account:card.name,name:"Fatura",details:rows.filter(x=>x.billId===b.id&&x.a<0)});
     }
-    function due(date){
-      if(cycle){
-        const diff=(Number(date.slice(0,4))-Number(cycle.close.slice(0,4)))*12+
-          Number(date.slice(5,7))-Number(cycle.close.slice(5,7));
-        return addMonthsClamped(cycle.due,diff+(date>addMonthsClamped(cycle.close,diff)?1:0));
-      }
-      return shift(date.slice(0,7),1);
-    }
+    function due(date){return projectedCardDue(card,date);}
     function add(x,date,cost,part){
       if(!date||cost<=0||date.slice(0,7)<month||billed.has(x.billId))return;
       if(bills.some(b=>b.due.slice(0,7)===date.slice(0,7)))return;
@@ -1318,5 +1317,5 @@ function model({ s, rows, today }, m) {
     installmentByRow,
   };
 }
-if (typeof module !== "undefined") module.exports = { model, sum, shift, budgetStatus, room, cardPayments };
-else globalThis.AmoraEngine = { model, shift, cardPayments };
+if (typeof module !== "undefined") module.exports = { model, sum, shift, budgetStatus, room, cardPayments, projectedCardDue };
+else globalThis.AmoraEngine = { model, shift, cardPayments, projectedCardDue };
