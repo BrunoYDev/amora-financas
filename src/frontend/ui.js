@@ -2123,7 +2123,7 @@ window.addEventListener("pageshow",e=>{
 if (token || device) restore();
 else loginForm();
 
-let advancedMode="central", advancedHorizon=4, advancedRequest=0;
+let advancedMode="central", advancedHorizon=4, advancedRequest=0, advancedScenario="";
 function advancedPlanning(){
   return planningTabs()+sec("Planejamento avançado",btn("Voltar às metas",()=>go(3))+
     '<p>Projeção a partir do saldo atual, sem alterar seu extrato.</p><div id="advanced-content" aria-live="polite">Carregando planejamento…</div>');
@@ -2133,7 +2133,11 @@ async function loadAdvanced(){
   try{
     const state=await api("planningState");
     if(page!==7||request!==advancedRequest)return;
-    const result=AmoraPlanning.project(D,state,{mode:advancedMode,horizon:advancedHorizon});
+    const live=state.entities.filter(e=>!e.archived);
+    const scenario=live.find(e=>e.id===advancedScenario&&e.kind==="scenario");
+    const valid=scenario&&Object.entries(scenario.payload.baseRevisionRefs).every(([id,rev])=>live.some(e=>e.id===id&&e.revision===rev));
+    if(!valid)advancedScenario="";
+    const result=AmoraPlanning.project(D,state,{mode:advancedMode,horizon:advancedHorizon,scenarioId:advancedScenario||undefined});
     const entities=state.entities.filter(e=>!e.archived&&["income","commitment"].includes(e.kind));
     const content=$("#advanced-content");
     content.innerHTML='<div class="goal-actions">'+
@@ -2143,7 +2147,7 @@ async function loadAdvanced(){
       (result.warnings.length?'<p>Existem dados ou previsões a conferir. Não trate esta projeção como saldo garantido.</p>':"")+
       result.periods.map(p=>'<article class="plan-piece"><strong>'+E(p.month||p.key)+'</strong>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+'</article>').join("")+
       '<h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+btn("Editar",()=>advancedForm(e.kind,e))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
-      '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+'</div>';
+      '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+'</div>'+advancedExtras(state,result);
     $("#advanced-horizon").onchange=e=>{advancedHorizon=Number(e.target.value);loadAdvanced();};
   }catch(err){if(page===7&&request===advancedRequest)$("#advanced-content").textContent="Não foi possível carregar o planejamento. Tente abrir novamente.";}
 }
@@ -2179,4 +2183,57 @@ function advancedForm(kind,entity){
         await advancedSave("planningSave",{id:entity?.id||crypto.randomUUID(),kind,expectedRevision:entity?.revision||0,payload});
       }catch(err){alert(err.message);}
     });
+}
+
+function advancedExtras(state,result){
+  const live=state.entities.filter(e=>!e.archived), incomes=live.filter(e=>e.kind==="income"), expenses=live.filter(e=>e.kind==="commitment");
+  const name=id=>live.find(e=>e.id===id)?.payload.label||"Previsão arquivada";
+  const archive=e=>modal("Arquivar item?","<p>O item deixa de participar do planejamento.</p>",()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar");
+  const card=(title,body,e,edit)=>'<article class="plan-piece"><strong>'+E(title)+'</strong>'+body+(edit?btn("Editar",edit):"")+btn("Arquivar",()=>archive(e))+'</article>';
+  let html='<h3>Divisão de despesas</h3>'+live.filter(e=>e.kind==="sharedExpense").map(e=>{
+    const p=e.payload, split=result.splits.find(x=>x.occurrenceId.startsWith(p.commitmentRef+":"));
+    return card(name(p.commitmentRef),row("Sua parte",money(split?.personal))+row("Pagamento por você",money(split?.disbursement))+row("Reembolso previsto",money(split?.refund)),e,()=>sharedForm(expenses,e));
+  }).join("")+btn("+ Dividir despesa",()=>sharedForm(expenses));
+  html+='<h3>Destinação de receitas</h3><p>Separe valores no planejamento sem movimentar dinheiro.</p>'+live.filter(e=>e.kind==="allocation").map(e=>{
+    const a=result.allocations.find(x=>x.id===e.id);
+    return card(name(e.payload.sourceRef)+" → "+name(e.payload.targetRef),row("Reservado no plano",money(a?.assigned))+row("Falta destinar",money(a?.shortfall)),e,()=>allocationForm(incomes,expenses,e));
+  }).join("")+btn("+ Destinar receita",()=>allocationForm(incomes,expenses));
+  html+='<h3>Conciliação</h3><p>Confirme apenas movimentações que correspondem à previsão.</p>';
+  if(!advancedScenario)html+=result.suggestions.map(s=>'<article class="plan-piece"><strong>'+E(name(s.entityId))+'</strong><p>'+E(s.occurrenceId.slice(-10))+' · '+(s.ambiguous?"Revisão necessária":"Possível correspondência")+'</p>'+s.candidates.map(id=>{
+    const tx=D.rows.find(x=>x.id===id), e=live.find(x=>x.id===s.entityId);
+    return row(E((tx?.name||tx?.kind||"Movimentação")+" · "+(tx?.date||"")),btn(money(s.candidateAmounts[id]),()=>modal("Confirmar conciliação?",'<p>'+E(name(e.id))+' · '+money(s.candidateAmounts[id])+'</p>',()=>advancedSave("planningLink",{id:crypto.randomUUID(),entityId:e.id,expectedRevision:e.revision,occurrenceId:s.occurrenceId,movementId:id,amount:s.candidateAmounts[id],role:s.role}),"Confirmar")));
+  }).join("")+'</article>').join("");
+  html+=state.links.map(l=>'<article class="plan-piece">'+row(E(name(l.entityId)),money(l.amount))+'<p>'+ (l.status==="confirmed"?"Vínculo confirmado":"Revisão necessária")+'</p>'+btn("Desvincular",()=>{const e=live.find(x=>x.id===l.entityId);if(e)modal("Desvincular movimentação?","<p>O extrato não será alterado.</p>",()=>advancedSave("planningUnlink",{id:l.id,entityId:e.id,expectedRevision:e.revision}),"Desvincular");})+'</article>').join("");
+  html+='<h3>Cenários salvos</h3>'+btn("Ver plano atual",()=>{advancedScenario="";loadAdvanced();})+live.filter(e=>e.kind==="scenario").map(e=>{
+    const valid=Object.entries(e.payload.baseRevisionRefs).every(([id,rev])=>live.some(x=>x.id===id&&x.revision===rev));
+    return card(e.payload.label,'<p>'+(valid?"Disponível":"Desatualizado")+(advancedScenario===e.id?" · Em visualização":"")+'</p>'+(valid?btn("Visualizar",()=>{advancedScenario=e.id;loadAdvanced();})+btn("Aplicar",()=>modal("Aplicar cenário?","<p>Os valores do plano atual serão alterados.</p>",async()=>{advancedScenario="";await advancedSave("planningApplyScenario",{id:e.id,expectedRevision:e.revision,confirm:true});},"Aplicar")):""),e);
+  }).join("")+btn("+ Salvar cenário",()=>scenarioForm([...incomes,...expenses]));
+  return html;
+}
+function sharedForm(expenses,e){
+  if(!expenses.length)return alert("Cadastre um compromisso primeiro.");
+  const p=e?.payload||{}, self=p.participants?.find(x=>x.id===p.selfId), other=p.participants?.find(x=>x.id!==p.selfId);
+  modal("Dividir despesa",sel("target","Compromisso",expenses.map(x=>[x.id,x.payload.label]),p.commitmentRef)+
+    field("other","Outra pessoa",other?.label||"","required maxlength=120")+
+    field("weight","Sua parte (%)",self?String(self.weightBps/100):"50","required inputmode=decimal")+
+    sel("payer","Quem paga?",[["self","Eu"],["other","Outra pessoa"]],p.payerId===other?.id?"other":"self")+
+    field("delay","Dias até o reembolso (opcional)",p.refundDelayDays??"","type=number min=0 max=365"),
+    async f=>{try{
+      const weight=cents(f.weight);if(weight===null||weight<0||weight>10000)throw Error("Informe uma porcentagem de 0 a 100.");
+      const selfId=self?.id||crypto.randomUUID(), otherId=other?.id||crypto.randomUUID();
+      const payload={commitmentRef:f.target,participants:[{id:selfId,label:"Eu",weightBps:weight},{id:otherId,label:f.other.trim(),weightBps:10000-weight}],selfId,mode:weight===5000?"equal":"custom",payerId:f.payer==="self"?selfId:otherId};
+      if(f.delay!=="")payload.refundDelayDays=Number(f.delay);
+      await advancedSave("planningSave",{id:e?.id||crypto.randomUUID(),kind:"sharedExpense",expectedRevision:e?.revision||0,payload});
+    }catch(err){alert(err.message);}});
+}
+function allocationForm(incomes,expenses,e){
+  if(!incomes.length||!expenses.length)return alert("Cadastre uma receita e um compromisso primeiro.");
+  const p=e?.payload||{};
+  modal("Destinar receita",sel("source","Receita",incomes.map(x=>[x.id,x.payload.label]),p.sourceRef)+sel("target","Compromisso",expenses.map(x=>[x.id,x.payload.label]),p.targetRef)+num("amount","Valor",p.amount,"required")+field("priority","Prioridade (menor número primeiro)",p.priority??1,"type=number min=0 max=10000 required"),
+    async f=>{try{const amount=pos(f.amount);if(!amount)throw Error("Informe um valor positivo.");await advancedSave("planningSave",{id:e?.id||crypto.randomUUID(),kind:"allocation",expectedRevision:e?.revision||0,payload:{sourceRef:f.source,targetRef:f.target,amount,priority:Number(f.priority)}});}catch(err){alert(err.message);}});
+}
+function scenarioForm(entities){
+  if(!entities.length)return alert("Cadastre uma previsão primeiro.");
+  modal("Salvar cenário",field("label","Nome","","required maxlength=120")+sel("target","Previsão a alterar",entities.map(x=>[x.id,x.payload.label]))+num("min","Mínimo",null,"required")+num("typical","Provável",null,"required")+num("max","Máximo",null,"required"),
+    async f=>{try{const value={min:pos(f.min),typical:pos(f.typical),max:pos(f.max)};if(Object.values(value).some(n=>n===null)||value.min>value.typical||value.typical>value.max)throw Error("Confira os valores.");const target=entities.find(x=>x.id===f.target);await advancedSave("planningSave",{id:crypto.randomUUID(),kind:"scenario",expectedRevision:0,payload:{label:f.label.trim(),baseRevisionRefs:{[target.id]:target.revision},horizonMonths:advancedHorizon,overrides:[{targetRef:target.id,field:"amountRange",value}],assumptions:[]}});}catch(err){alert(err.message);}});
 }

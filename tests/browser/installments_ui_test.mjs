@@ -606,8 +606,19 @@ try {
     for(const key of ["min","typical","max"])form.elements[key].value="100";
     form.requestSubmit();`);
   await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Receita teste")');
+  await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Compromisso").click();
+    const f=dlg.querySelector("form");f.elements.label.value="Despesa teste";for(const k of ["min","typical","max"])f.elements[k].value="80";f.requestSubmit();})()`);
+  await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Despesa teste")');
+  await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Dividir despesa").click();const f=dlg.querySelector("form");f.elements.other.value="Pessoa teste";f.elements.weight.value="40";f.requestSubmit();})()`);
+  await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Sua parte")');
+  await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Destinar receita").click();const f=dlg.querySelector("form");f.elements.amount.value="20";f.requestSubmit();})()`);
+  await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Reservado no plano")');
+  await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Salvar cenário").click();const f=dlg.querySelector("form");f.elements.label.value="Cenário teste";for(const k of ["min","typical","max"])f.elements[k].value="120";f.requestSubmit();})()`);
+  await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Cenário teste")');
+  await cdp.eval('[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="Visualizar").click()');
+  await cdp.waitFor('document.querySelector("#advanced-content")?.textContent.includes("Em visualização")');
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-25/);
+  assert.match(swText, /amora-shell-26/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();
