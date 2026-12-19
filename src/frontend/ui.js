@@ -2123,6 +2123,7 @@ window.addEventListener("pageshow",e=>{
 if (token || device) restore();
 else loginForm();
 
+let advancedExtendedMatching=false;
 let advancedMode="central", advancedHorizon=4, advancedRequest=0, advancedScenario="";
 function advancedPlanning(){
   return planningTabs()+sec("Planejamento avançado",btn("Voltar às metas",()=>go(3))+
@@ -2137,7 +2138,7 @@ async function loadAdvanced(){
     const scenario=live.find(e=>e.id===advancedScenario&&e.kind==="scenario");
     const valid=scenario&&Object.entries(scenario.payload.baseRevisionRefs).every(([id,rev])=>live.some(e=>e.id===id&&e.revision===rev));
     if(!valid)advancedScenario="";
-    const result=AmoraPlanning.project(D,state,{mode:advancedMode,horizon:advancedHorizon,scenarioId:advancedScenario||undefined});
+    const result=AmoraPlanning.project(D,state,{mode:advancedMode,horizon:advancedHorizon,scenarioId:advancedScenario||undefined,extendedMatching:advancedExtendedMatching});
     const entities=state.entities.filter(e=>!e.archived&&["income","commitment"].includes(e.kind));
     const content=$("#advanced-content");
     content.innerHTML='<div class="goal-actions">'+
@@ -2211,6 +2212,7 @@ function advancedExtras(state,result){
     return card(name(e.payload.sourceRef)+" → "+name(e.payload.targetRef),row("Reservado no plano",money(a?.assigned))+row("Falta destinar",money(a?.shortfall)),e,()=>allocationForm(incomes,expenses,e));
   }).join("")+btn("+ Destinar receita",()=>allocationForm(incomes,expenses));
   html+=helpHead('Conciliação',[['Correspondência','Confirme somente movimentações que correspondem à previsão.'],['Desvincular','Remove a associação sem alterar o extrato.']]);
+  if(!advancedScenario)html+=btn(advancedExtendedMatching?"Voltar à busca próxima":"Buscar em todo o extrato",()=>{advancedExtendedMatching=!advancedExtendedMatching;loadAdvanced();});
   if(!advancedScenario)html+=result.suggestions.map(s=>'<article class="plan-piece"><strong>'+E(name(s.entityId))+'</strong><p>'+E(s.occurrenceId.slice(-10))+' · '+(s.ambiguous?"Revisão necessária":"Possível correspondência")+'</p>'+s.candidates.map(id=>{
     const tx=D.rows.find(x=>x.id===id), e=live.find(x=>x.id===s.entityId);
     const group=s.candidateGroups?.[id];

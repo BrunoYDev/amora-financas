@@ -129,3 +129,6 @@ Importação com purchaseRef é confrontada com grupo atual, total, conta e data
 
 ## Integridade: atualização bancária de compras importadas
 Na leitura do planejamento, o backend recalcula o total do grupo importado usando o motor existente, somente quando conta e data permanecem iguais. Registra revisão apenas se o total mudou. Evidência de conciliação não é reescrita: alteração da parcela exige revisão do vínculo. Teste sintético cobre 30000 para 33000 centavos, revisão idempotente e vínculo preservado em revisão. Ausência de grupo ou fatura não implica quitação. Limitação: uma classificação local por compra importada; desempenho com muitos grupos ainda não medido.
+
+### Busca ampliada de conciliação
+Busca opcional em todo o extrato local para valores exatos de movimentações não cartão, mantendo os filtros de elegibilidade e revisão explícita para datas distantes. Não consulta Pluggy. Testes cobrem pagamento anterior a 30 dias e exclusão de valor já vinculado. Cache PWA 47.

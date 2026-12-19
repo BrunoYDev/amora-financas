@@ -175,3 +175,11 @@ assert.equal(changedImport.periods[0].closingCash,null);
 const lateSuggestion=project({...externalData,rows:[externalPix]},{entities:[external],links:[]},{horizon:1}).suggestions[0];
 assert.equal(lateSuggestion.candidateAmounts[externalPix.id],20000);
 assert.equal(lateSuggestion.ambiguous,true);
+
+const distantPix={...externalPix,id:"distant-pix",date:"2026-10-01"};
+const distantData={...externalData,rows:[distantPix]};
+assert.ok(!project(distantData,{entities:[external],links:[]},{horizon:1}).suggestions.some(s=>s.candidates.includes(distantPix.id)));
+const extended=project(distantData,{entities:[external],links:[]},{horizon:1,extendedMatching:true}).suggestions.find(s=>s.candidates.includes(distantPix.id));
+assert.equal(extended.candidateAmounts[distantPix.id],20000);
+assert.equal(extended.ambiguous,true);
+assert.ok(!project(distantData,{entities:[external],links:[{...externalLink,movementId:distantPix.id}]},{horizon:1,extendedMatching:true}).suggestions.some(s=>s.candidates.includes(distantPix.id)));
