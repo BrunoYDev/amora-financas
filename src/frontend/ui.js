@@ -2126,7 +2126,7 @@ else loginForm();
 let advancedMode="central", advancedHorizon=4, advancedRequest=0, advancedScenario="";
 function advancedPlanning(){
   return planningTabs()+sec("Planejamento avançado",btn("Voltar às metas",()=>go(3))+
-    '<p>Projeção a partir do saldo atual, sem alterar seu extrato.</p><div id="advanced-content" aria-live="polite">Carregando planejamento…</div>');
+    '<div id="advanced-content" aria-live="polite">Carregando planejamento…</div>');
 }
 async function loadAdvanced(){
   const request=++advancedRequest;
@@ -2143,8 +2143,8 @@ async function loadAdvanced(){
     content.innerHTML='<div class="goal-actions">'+
       [["conservative","Cauteloso"],["central","Provável"],["favorable","Favorável"]].map(([id,label])=>btn(label,()=>{advancedMode=id;loadAdvanced();},advancedMode===id?"primary":"")).join("")+'</div>'+
       '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
-      btn("?",()=>modal("Entenda a projeção","<p><b>Saldo previsto:</b> saldo ao final do mês após receitas e pagamentos estimados.</p><p><b>Menor saldo:</b> menor valor durante o mês, mesmo antes de receber.</p><p><b>A conferir:</b> faltam dados para calcular com segurança.</p><p>Os cenários usam os limites informados, não probabilidades.</p>"),"help-pill")+
-      (result.warnings.length?'<p>Existem dados ou previsões a conferir. Não trate esta projeção como saldo garantido.</p>':"")+
+      helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["A conferir","Faltam dados para calcular com segurança."],["Cenários","Usam os limites informados, não probabilidades. O extrato não é alterado."]])+
+      (result.warnings.length?'<p>Dados a conferir</p>':"")+
       advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + result.periods.map(p=>'<article class="plan-piece"><strong>'+E(p.month||p.key)+'</strong>'+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+'</article>').join("")+
       '<h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+btn("Editar",()=>advancedForm(e.kind,e))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
       '<div class="goal-actions">'+btn("+ Receita",()=>advancedForm("income"),"primary")+btn("+ Compromisso",()=>advancedForm("commitment"))+'</div>'+advancedExtras(state,result);
@@ -2190,21 +2190,21 @@ function advancedExtras(state,result){
   const name=id=>live.find(e=>e.id===id)?.payload.label||"Previsão arquivada";
   const archive=e=>modal("Arquivar item?","<p>O item deixa de participar do planejamento.</p>",()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar");
   const card=(title,body,e,edit)=>'<article class="plan-piece"><strong>'+E(title)+'</strong>'+body+(edit?btn("Editar",edit):"")+btn("Arquivar",()=>archive(e))+'</article>';
-  let html='<h3>Divisão de despesas</h3>'+live.filter(e=>e.kind==="sharedExpense").map(e=>{
+  let html=helpHead('Divisão de despesas', [['Sua parte','Valor de sua responsabilidade.'],['Pagamento por você','Saída prevista da sua conta.'],['Reembolso','Valor esperado da outra pessoa.']])+live.filter(e=>e.kind==="sharedExpense").map(e=>{
     const p=e.payload, split=result.splits.find(x=>x.occurrenceId.startsWith(p.commitmentRef+":"));
     return card(name(p.commitmentRef),row("Sua parte",money(split?.personal))+row("Pagamento por você",money(split?.disbursement))+row("Reembolso previsto",money(split?.refund)),e,()=>sharedForm(expenses,e));
   }).join("")+btn("+ Dividir despesa",()=>sharedForm(expenses));
-  html+='<h3>Destinação de receitas</h3><p>Separe valores no planejamento sem movimentar dinheiro.</p>'+live.filter(e=>e.kind==="allocation").map(e=>{
+  html+=helpHead('Destinação de receitas',[['Destinação','Reserva virtual para um compromisso, sem movimentar dinheiro.'],['Prioridade','Menor número recebe primeiro.']])+live.filter(e=>e.kind==="allocation").map(e=>{
     const a=result.allocations.find(x=>x.id===e.id);
     return card(name(e.payload.sourceRef)+" → "+name(e.payload.targetRef),row("Reservado no plano",money(a?.assigned))+row("Falta destinar",money(a?.shortfall)),e,()=>allocationForm(incomes,expenses,e));
   }).join("")+btn("+ Destinar receita",()=>allocationForm(incomes,expenses));
-  html+='<h3>Conciliação</h3><p>Confirme apenas movimentações que correspondem à previsão.</p>';
+  html+=helpHead('Conciliação',[['Correspondência','Confirme somente movimentações que correspondem à previsão.'],['Desvincular','Remove a associação sem alterar o extrato.']]);
   if(!advancedScenario)html+=result.suggestions.map(s=>'<article class="plan-piece"><strong>'+E(name(s.entityId))+'</strong><p>'+E(s.occurrenceId.slice(-10))+' · '+(s.ambiguous?"Revisão necessária":"Possível correspondência")+'</p>'+s.candidates.map(id=>{
     const tx=D.rows.find(x=>x.id===id), e=live.find(x=>x.id===s.entityId);
     return row(E((tx?.name||tx?.kind||"Movimentação")+" · "+(tx?.date||"")),btn(money(s.candidateAmounts[id]),()=>modal("Confirmar conciliação?",'<p>'+E(name(e.id))+' · '+money(s.candidateAmounts[id])+'</p>',()=>advancedSave("planningLink",{id:crypto.randomUUID(),entityId:e.id,expectedRevision:e.revision,occurrenceId:s.occurrenceId,movementId:id,amount:s.candidateAmounts[id],role:s.role}),"Confirmar")));
   }).join("")+'</article>').join("");
   html+=state.links.map(l=>'<article class="plan-piece">'+row(E(name(l.entityId)),money(l.amount))+'<p>'+ (l.status==="confirmed"?"Vínculo confirmado":"Revisão necessária")+'</p>'+btn("Desvincular",()=>{const e=live.find(x=>x.id===l.entityId);if(e)modal("Desvincular movimentação?","<p>O extrato não será alterado.</p>",()=>advancedSave("planningUnlink",{id:l.id,entityId:e.id,expectedRevision:e.revision}),"Desvincular");})+'</article>').join("");
-  html+='<h3>Cenários salvos</h3>'+btn("Ver plano atual",()=>{advancedScenario="";loadAdvanced();})+live.filter(e=>e.kind==="scenario").map(e=>{
+  html+=helpHead('Cenários salvos',[['Visualizar','Simula sem alterar o plano atual.'],['Aplicar','Altera o plano somente após confirmação.'],['Desatualizado','A previsão original mudou.']])+btn("Ver plano atual",()=>{advancedScenario="";loadAdvanced();})+live.filter(e=>e.kind==="scenario").map(e=>{
     const valid=Object.entries(e.payload.baseRevisionRefs).every(([id,rev])=>live.some(x=>x.id===id&&x.revision===rev));
     return card(e.payload.label,'<p>'+(valid?"Disponível":"Desatualizado")+(advancedScenario===e.id?" · Em visualização":"")+'</p>'+(valid?btn("Visualizar",()=>{advancedScenario=e.id;loadAdvanced();})+btn("Aplicar",()=>modal("Aplicar cenário?","<p>Os valores do plano atual serão alterados.</p>",async()=>{advancedScenario="";await advancedSave("planningApplyScenario",{id:e.id,expectedRevision:e.revision,confirm:true});},"Aplicar")):""),e);
   }).join("")+btn("+ Salvar cenário",()=>scenarioForm([...incomes,...expenses]));
@@ -2244,12 +2244,14 @@ function advancedActionText(a){
     case "cash_shortfall":return "Em "+a.month+", pode faltar "+amount+" em algum momento. Confira vencimentos e receitas antes de assumir novos gastos.";
     case "unknown_cash":return "Não há dados suficientes para calcular todo o saldo. Confira o saldo bancário e as previsões pendentes.";
     case "allocation_shortfall":return "Faltam "+amount+" para completar uma destinação. Revise a receita prevista ou o valor reservado.";
+    case "late_refund":return "Reembolso previsto de "+amount+" ainda não conciliado. Confira se foi recebido.";
     case "review_match":return "Confira uma possível correspondência de "+amount+" na seção Conciliação.";
     default:return "Revise os dados do planejamento.";
   }
 }
 function advancedActions(result){
-  return '<h3>O que merece atenção</h3>'+ (result.actions.length?result.actions.map(a=>'<p>'+E(advancedActionText(a))+'</p>').join(""):'<p>Nenhum alerta identificado nas previsões disponíveis. Isso não garante saldo futuro.</p>');
+  return helpHead("O que merece atenção",[["Alertas","São calculados pelo motor com os dados disponíveis. Ausência de alerta não garante saldo futuro."]])+
+    (result.actions.length?result.actions.map(a=>'<div class="row"><span>'+E(({cash_shortfall:"Possível falta · "+a.month,unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado"})[a.kind]||"Revisar previsão")+'</span><b>'+E(a.amount==null?"":money(a.amount))+'</b>'+btn("?",()=>modal("Entenda o alerta",'<p>'+E(advancedActionText(a))+'</p>'),"help-pill").replace("<button",'<button aria-label="Entender alerta"')+'</div>').join(""):'<p>Sem alertas</p>');
 }
 function advancedReport(state,result){
   const labels=new Map(state.entities.map(e=>[e.id,e.payload.label||""]));
@@ -2262,7 +2264,7 @@ function advancedReport(state,result){
     '<h2>Receitas e compromissos previstos</h2>'+table(["Data","Descrição","Tipo","Valor"],result.periods.flatMap(p=>p.events.map(e=>[e.date,labels.get(e.sourceRefs[0])|| (e.provenance==="bank"?"Movimentação bancária prevista":"Previsão automática"),e.direction==="in"?"Receita":"Pagamento",fmt(e.amount)])))+
     '<h2>Divisão de despesas</h2>'+table(["Compromisso","Sua parte","Pagamento","Reembolso"],result.splits.map(s=>[labels.get(s.occurrenceId.slice(0,-11))||"Despesa compartilhada",fmt(s.personal),fmt(s.disbursement),fmt(s.refund)]))+
     '<h2>Destinações</h2>'+table(["Receita","Compromisso","Reservado","Falta"],result.allocations.map(a=>[labels.get(a.sourceRef)||"Receita",labels.get(a.targetRef)||"Compromisso",fmt(a.assigned),fmt(a.shortfall)]))+
-    advancedActions(result)+'<h2>Limitações</h2><p>Valores estimados, não garantidos. Destinações são virtuais. Movimentações já refletidas no saldo não são somadas novamente. '+(result.warnings.length?"Existem dados pendentes de revisão.":"")+'</p>';
+    '<h2>O que merece atenção</h2>'+result.actions.map(a=>'<p>'+E(advancedActionText(a))+'</p>').join('')+'<h2>Limitações</h2><p>Valores estimados, não garantidos. Destinações são virtuais. Movimentações já refletidas no saldo não são somadas novamente. '+(result.warnings.length?"Existem dados pendentes de revisão.":"")+'</p>';
   const w=window.open("","_blank");
   if(!w)return alert("Permita abrir uma nova janela para imprimir o relatório.");
   w.opener=null;

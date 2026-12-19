@@ -185,6 +185,13 @@ function project(data,state={entities:[],links:[]},options={}){
   }
   for(const suggestion of suggestions)if(suggestions.some(other=>other!==suggestion&&other.candidates.some(id=>suggestion.candidates.includes(id))))suggestion.ambiguous=true;
   const actions=[];
+  for(const split of splits){
+    const ref=split.occurrenceId.slice(0,-11), share=shared.get(ref);
+    if(share?.payload.refundDelayDays!==undefined&&plusDays(split.date,share.payload.refundDelayDays)<data.today){
+      const remaining=Math.max(0,split.refund-(settled.get(split.occurrenceId+":refund")||0));
+      if(remaining)actions.push({kind:"late_refund",amount:remaining,sourceRefs:[ref,share.id]});
+    }
+  }
   for(const p of periods){
     if(p.shortfall>0)actions.push({kind:"cash_shortfall",month:p.key,amount:p.shortfall,sourceRefs:[...new Set(p.events.flatMap(e=>e.sourceRefs))]});
   }

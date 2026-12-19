@@ -72,3 +72,5 @@ console.log("Card projection and partial candidates OK");
 assert.equal(project(data,state,{horizon:1}).actions.find(a=>a.kind==="cash_shortfall").amount,30000);
 assert.equal(result.actions.find(a=>a.kind==="allocation_shortfall").amount,20000);
 assert.ok(project({...data,s:{}},state,{horizon:1}).actions.some(a=>a.kind==="unknown_cash"));
+const lateData={...data,today:"2026-12-09",s:{...data.s,bankSnapshot:{...data.s.bankSnapshot,asof:"2026-12-09"}}};
+assert.equal(project(lateData,sharedState,{horizon:1}).actions.find(a=>a.kind==="late_refund").amount,50400);
