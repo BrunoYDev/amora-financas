@@ -35,6 +35,12 @@ function splitAmount(amount,participants){
   for(let i=0;i<left;i++)parts[i].amount++;
   return Object.fromEntries(parts.map(p=>[p.id,p.amount]));
 }
+function incomeWeight(a,b){
+  checked(a);checked(b);
+  if(a<0||b<0||a+b<=0)throw new RangeError("Rendas inválidas");
+  const total=BigInt(a)+BigInt(b);
+  return Number((BigInt(a)*10000n+total/2n)/total);
+}
 function plusDays(date,days){
   return new Date(Date.parse(date+"T00:00:00Z")+days*86400000).toISOString().slice(0,10);
 }
@@ -200,6 +206,6 @@ function project(data,state={entities:[],links:[]},options={}){
   for(const s of suggestions)actions.push({kind:"review_match",amount:s.amount,sourceRefs:[s.entityId]});
   return {asof,horizon,warnings,assumptions,periods,splits,allocations,suggestions,actions};
 }
-const api={occurrences,project,splitAmount};
+const api={occurrences,project,splitAmount,incomeWeight};
 if(typeof module!=="undefined")module.exports=api;else root.AmoraPlanning=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

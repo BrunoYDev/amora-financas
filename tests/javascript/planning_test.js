@@ -74,3 +74,7 @@ assert.equal(result.actions.find(a=>a.kind==="allocation_shortfall").amount,2000
 assert.ok(project({...data,s:{}},state,{horizon:1}).actions.some(a=>a.kind==="unknown_cash"));
 const lateData={...data,today:"2026-12-09",s:{...data.s,bankSnapshot:{...data.s.bankSnapshot,asof:"2026-12-09"}}};
 assert.equal(project(lateData,sharedState,{horizon:1}).actions.find(a=>a.kind==="late_refund").amount,50400);
+const {incomeWeight}=require("../../src/frontend/planning.js");
+assert.equal(incomeWeight(200000,300000),4000);
+assert.equal(incomeWeight(0,300000),0);
+assert.throws(()=>incomeWeight(0,0));

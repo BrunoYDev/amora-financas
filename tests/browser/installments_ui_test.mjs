@@ -609,7 +609,7 @@ try {
   await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Compromisso").click();
     const f=dlg.querySelector("form");f.elements.label.value="Despesa teste";for(const k of ["min","typical","max"])f.elements[k].value="80";f.requestSubmit();})()`);
   await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Despesa teste")');
-  await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Dividir despesa").click();const f=dlg.querySelector("form");f.elements.other.value="Pessoa teste";f.elements.weight.value="40";f.requestSubmit();})()`);
+  await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Dividir despesa").click();const f=dlg.querySelector("form");f.elements.other.value="Pessoa teste";f.elements.splitMode.value="proportional";f.elements.splitMode.dispatchEvent(new Event("change"));f.elements.selfIncome.value="2000";f.elements.otherIncome.value="3000";f.requestSubmit();})()`);
   await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Sua parte")');
   await cdp.eval(`(()=>{[...document.querySelectorAll("#advanced-content button")].find(b=>b.textContent==="+ Destinar receita").click();const f=dlg.querySelector("form");f.elements.amount.value="20";f.requestSubmit();})()`);
   await cdp.waitFor('!dlg.open && document.querySelector("#advanced-content")?.textContent.includes("Reservado no plano")');
@@ -624,7 +624,7 @@ try {
   assert.match(report,/Divisão de despesas/);
   assert.doesNotMatch(report,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-28/);
+  assert.match(swText, /amora-shell-29/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();

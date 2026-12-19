@@ -2215,16 +2215,30 @@ function sharedForm(expenses,e){
   const p=e?.payload||{}, self=p.participants?.find(x=>x.id===p.selfId), other=p.participants?.find(x=>x.id!==p.selfId);
   modal("Dividir despesa",sel("target","Compromisso",expenses.map(x=>[x.id,x.payload.label]),p.commitmentRef)+
     field("other","Outra pessoa",other?.label||"","required maxlength=120")+
-    field("weight","Sua parte (%)",self?String(self.weightBps/100):"50","required inputmode=decimal")+
+    sel("splitMode","Divisão",[["custom","Personalizada"],["equal","Igual"],["proportional","Proporcional à renda"]],p.mode||"custom")+
+    '<div id="split-custom">'+field("weight","Sua parte (%)",self?String(self.weightBps/100):"50","inputmode=decimal")+'</div>'+
+    '<div id="split-income" hidden>'+num("selfIncome","Sua renda",null)+num("otherIncome","Renda da outra pessoa",null)+'</div>'+
     sel("payer","Quem paga?",[["self","Eu"],["other","Outra pessoa"]],p.payerId===other?.id?"other":"self")+
     field("delay","Dias até o reembolso (opcional)",p.refundDelayDays??"","type=number min=0 max=365"),
     async f=>{try{
-      const weight=cents(f.weight);if(weight===null||weight<0||weight>10000)throw Error("Informe uma porcentagem de 0 a 100.");
+      let weight=f.splitMode==="equal"?5000:cents(f.weight);
+      if(f.splitMode==="proportional"){
+        const a=pos(f.selfIncome),b=pos(f.otherIncome);
+        if(f.selfIncome===""&&f.otherIncome===""&&p.mode==="proportional")weight=self.weightBps;
+        else{
+          if(a===null||b===null||a+b<=0)throw Error("Informe as duas rendas.");
+          weight=AmoraPlanning.incomeWeight(a,b);
+        }
+      }
+      if(weight===null||weight<0||weight>10000)throw Error("Informe uma porcentagem de 0 a 100.");
       const selfId=self?.id||crypto.randomUUID(), otherId=other?.id||crypto.randomUUID();
-      const payload={commitmentRef:f.target,participants:[{id:selfId,label:"Eu",weightBps:weight},{id:otherId,label:f.other.trim(),weightBps:10000-weight}],selfId,mode:weight===5000?"equal":"custom",payerId:f.payer==="self"?selfId:otherId};
+      const payload={commitmentRef:f.target,participants:[{id:selfId,label:"Eu",weightBps:weight},{id:otherId,label:f.other.trim(),weightBps:10000-weight}],selfId,mode:f.splitMode,payerId:f.payer==="self"?selfId:otherId};
       if(f.delay!=="")payload.refundDelayDays=Number(f.delay);
       await advancedSave("planningSave",{id:e?.id||crypto.randomUUID(),kind:"sharedExpense",expectedRevision:e?.revision||0,payload});
     }catch(err){alert(err.message);}});
+  const mode=dlg.querySelector('[name="splitMode"]');
+  const toggle=()=>{dlg.querySelector("#split-custom").hidden=mode.value!=="custom";dlg.querySelector("#split-income").hidden=mode.value!=="proportional";};
+  mode.onchange=toggle;toggle();
 }
 function allocationForm(incomes,expenses,e){
   if(!incomes.length||!expenses.length)return alert("Cadastre uma receita e um compromisso primeiro.");
