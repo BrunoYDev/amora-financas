@@ -207,12 +207,31 @@ def validate_split(v):
             raise ValueError()
 
 
+def validate_income_rules(v):
+    if not isinstance(v, dict):
+        raise ValueError()
+    if not set(v) <= {"mode", "sources"}:
+        raise ValueError()
+    if v.get("mode", "auto") not in ("auto", "fixed", "variable"):
+        raise ValueError()
+    sources = v.get("sources", {})
+    if not isinstance(sources, dict) or len(sources) > 50:
+        raise ValueError()
+    for key, tag in sources.items():
+        if not isinstance(key, str) or not 1 <= len(key) <= 120 or not key.startswith("src:"):
+            raise ValueError()
+        if tag not in ("salary", "recurring", "help"):
+            raise ValueError()
+
+
 def validate_choice(prefix,suffix,v):
-    if prefix not in ("fund","bucket","split"):
+    if prefix not in ("fund","bucket","split","income"):
         raise ValueError()
     if len(suffix)>200:
         raise ValueError()
     if prefix=="split" and suffix!="house":
+        raise ValueError()
+    if prefix=="income" and suffix!="rules":
         raise ValueError()
     if prefix=="bucket" and not re.fullmatch("[a-f0-9]{24}",suffix):
         raise ValueError()
@@ -220,6 +239,8 @@ def validate_choice(prefix,suffix,v):
         return
     if prefix=="split":
         validate_split(v)
+    elif prefix=="income":
+        validate_income_rules(v)
     elif prefix=="bucket":
         if not isinstance(v,str) or not 1<=len(v.strip())<=48:
             raise ValueError()
@@ -233,7 +254,7 @@ def bank_state():
     sandbox = is_demo()
     source = "demo" if sandbox else "pluggy"
     config = {k:v for k,v in settings().items()
-              if k.split(":")[0] in {"fund","bucket","split","nickname","goal","override","limit","cap","plan","occ","sync","error","bankSnapshot","checked","attempt","delta"}
+              if k.split(":")[0] in {"fund","bucket","split","income","nickname","goal","override","limit","cap","plan","occ","sync","error","bankSnapshot","checked","attempt","delta"}
               or (sandbox and k.split(":")[0] in {"demo","edit","cash"})}
     return dict(allowDemo=sandbox, today=today(), pushKey=push_key, s=config,
         rows=[dict(display_row(json.loads(raw)),source=source)
@@ -267,9 +288,9 @@ def action(p):
         elif op == "set":
             for k,v in p["values"].items():
                 prefix,sep,suffix = k.partition(":")
-                if not sep or not suffix or prefix not in {"fund","bucket","split","nickname","goal","override","limit","cap","plan","occ"}:
+                if not sep or not suffix or prefix not in {"fund","bucket","split","income","nickname","goal","override","limit","cap","plan","occ"}:
                     raise ValueError("Somente planejamento e apelidos")
-                if prefix in ("fund","bucket","split"):
+                if prefix in ("fund","bucket","split","income"):
                     validate_choice(prefix,suffix,v)
                 if prefix=="nickname" and v is not None and (not isinstance(v,str) or len(v)>70):
                     raise ValueError()

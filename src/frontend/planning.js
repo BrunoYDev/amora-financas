@@ -71,12 +71,17 @@ function dedupePortability(rows){
   }
   return kept;
 }
-function analyzeSalary(all,today){
+function incomeSourceKey(x){
+  return ("src:"+(x.contact||normKey(x.person||x.name||x.cat||"outros")||"outros")).slice(0,120);
+}
+function analyzeSalary(all,today,rules=null){
+  if(rules?.mode==="variable")return {pattern:null,reason:"user_variable_mode",extraordinary:[]};
+  const sourceTags=rules?.sources||{};
   const month=today.slice(0,7);
   const rows=all.filter(x=>x.status==="confirmado"&&!x.card&&!x.ownTransfer&&!x.ownTransferReview&&!x.review&&x.income>0&&x.date<=today);
   const cutoff=shift(month,-9)+"-01";
   const recentCutoff=shift(month,-3);
-  const explicitRaw=dedupePortability(rows.filter(x=>x.kind==="Salário"&&x.date>=cutoff));
+  const explicitRaw=dedupePortability(rows.filter(x=>x.kind==="Salário"&&x.date>=cutoff&&sourceTags[incomeSourceKey(x)]!=="help"&&sourceTags[incomeSourceKey(x)]!=="recurring"));
   const extraordinary=[];
   if(explicitRaw.length){
     const monthStartCount=explicitRaw.filter(x=>Number(x.date.slice(-2))<=6).length;
@@ -178,7 +183,9 @@ function analyzeSalary(all,today){
   const candidates=[];
   for(const a of rows){
     const origin=a.contact||a.name;
+    const sk=incomeSourceKey(a);
     if(!origin||a.kind!=="Pix")continue;
+    if(sourceTags[sk]==="help"||sourceTags[sk]==="recurring")continue;
     const age=[0,1,2].find(i=>a.date.startsWith(shift(month,-i)));
     if(age===undefined)continue;
     const matches=[a];
@@ -197,6 +204,7 @@ function analyzeSalary(all,today){
         explicit:false,
         cadence:"monthly",
         origin:a.person||a.name||"Pix recorrente",
+        sourceKey:sk,
         age,
         refs:matches.map(x=>x.id),
         dates:matches.map(x=>x.date),
@@ -211,12 +219,86 @@ function analyzeSalary(all,today){
   }
   return {pattern:best||null,reason:best?null:"no_history",extraordinary:[]};
 }
-function salaryPattern(all,today){
-  return analyzeSalary(all,today).pattern;
+function salaryPattern(all,today,rules=null){
+  return analyzeSalary(all,today,rules).pattern;
 }
 function salaryBasis(data,preparedView=null){
   const view=preparedView||model(data,data.today.slice(0,7));
-  return salaryPattern(view.all,data.today)?.wage??null;
+  return salaryPattern(view.all,data.today,data.s?.["income:rules"]||null)?.wage??null;
+}
+function analyzeIncomeProfile(data,currentView=null){
+  const month=data.today.slice(0,7);
+  const current=currentView||model(data,month);
+  const rules=data.s?.["income:rules"]||null;
+  const sourceTags=rules?.sources||{};
+  const closedMonths=[];
+  for(let i=1;i<=6;i++){
+    const ym=shift(month,-i);
+    if(current.all.some(x=>x.date.startsWith(ym)&&x.status==="confirmado"))closedMonths.push(ym);
+  }
+  const closedSet=new Set(closedMonths);
+  const monthsAnalyzed=closedMonths.length;
+  const salaryInfo=analyzeSalary(current.all,data.today,rules);
+  const fixedRefs=new Set(salaryInfo.pattern?.refs||[]);
+  const extraRefs=new Set((salaryInfo.extraordinary||[]).map(e=>e.id));
+  const fixedSourceKey=salaryInfo.pattern?.sourceKey||null;
+  const nonSalaryByMonth=new Map();
+  const bySource=new Map();
+  for(const x of current.all){
+    if(x.status!=="confirmado"||x.card||!(x.income>0)||x.ownTransfer||x.ownTransferReview||x.review||x.external)continue;
+    const ym=x.date.slice(0,7);
+    if(!closedSet.has(ym))continue;
+    if(fixedRefs.has(x.id)||extraRefs.has(x.id))continue;
+    if(salaryInfo.pattern?.explicit&&x.kind==="Salário")continue;
+    const sk=incomeSourceKey(x);
+    if(fixedSourceKey&&sk===fixedSourceKey&&salaryInfo.pattern&&!salaryInfo.pattern.explicit)continue;
+    if(sourceTags[sk]!=="help")nonSalaryByMonth.set(ym,checked((nonSalaryByMonth.get(ym)||0)+x.income));
+    if(!bySource.has(sk))bySource.set(sk,{sourceKey:sk,label:x.person||x.name||"Entrada",months:new Map(),visits:0,total:0});
+    const g=bySource.get(sk);
+    g.months.set(ym,checked((g.months.get(ym)||0)+x.income));
+    g.visits++;
+    g.total=checked(g.total+x.income);
+  }
+  const frequentSources=[], occasionalSources=[];
+  for(const g of bySource.values()){
+    const vals=[...g.months.values()];
+    const userTag=sourceTags[g.sourceKey]||null;
+    const item={
+      sourceKey:g.sourceKey,
+      label:g.label,
+      monthsCount:g.months.size,
+      visits:g.visits,
+      total:g.total,
+      avgMonthly:checked(Math.round(g.total/Math.max(1,g.months.size))),
+      minMonthly:checked(Math.min(...vals)),
+      maxMonthly:checked(Math.max(...vals)),
+      userTag
+    };
+    if(userTag==="help")occasionalSources.push(item);
+    else if(userTag==="recurring"||g.months.size>=2)frequentSources.push(item);
+    else occasionalSources.push(item);
+  }
+  frequentSources.sort((a,b)=>b.total-a.total);
+  occasionalSources.sort((a,b)=>b.total-a.total);
+  const monthTotals=[...nonSalaryByMonth.values()];
+  const variableActiveMonths=monthTotals.length;
+  const variableAvgMonthly=monthsAnalyzed>0&&monthTotals.length?checked(Math.round(sumList(monthTotals)/monthsAnalyzed)):0;
+  const variableMinMonthly=monthTotals.length?checked(Math.min(...monthTotals)):0;
+  const variableMaxMonthly=monthTotals.length?checked(Math.max(...monthTotals)):0;
+  return {
+    mode:rules?.mode||"auto",
+    monthsAnalyzed,
+    fixed:salaryInfo.pattern,
+    fixedReason:salaryInfo.reason,
+    extraordinary:salaryInfo.extraordinary||[],
+    variableAvgMonthly,
+    variableMinMonthly,
+    variableMaxMonthly,
+    variableActiveMonths,
+    frequentSources:frequentSources.slice(0,6),
+    occasionalSources:occasionalSources.slice(0,6),
+    hasAnyNonSalary:variableActiveMonths>0||occasionalSources.length>0
+  };
 }
 function splitSuggestion(data,p){
   if(p.mode!=="proportional"||p.incomeBasis?.source!=="bank")return null;
@@ -383,7 +465,7 @@ function project(data,state={entities:[],links:[]},options={}){
     if(c.date.length===7)assumptions.push("card_due_day_unknown:"+c.account);
     add("card:"+i,date,c.cost,"out",c.estimated?"estimate":"bank",[c.account],c.estimated?"expected":"known","open",c.name+" · "+c.account,{kind:"card",account:c.account,estimated:!!c.estimated,billId:c.billId||null});
   }
-  const salaryInfo=analyzeSalary(current.all,data.today);
+  const salaryInfo=analyzeSalary(current.all,data.today,data.s?.["income:rules"]||null);
   const pattern=salaryInfo.pattern;
   const prevMonth=shift(month,-1);
   const prevMonthTailStart=civil(prevMonth,27);
@@ -542,7 +624,7 @@ function budgetProfile(data,currentView=null,state={entities:[],links:[]},splitC
   }
   const closedSet=new Set(closedMonths);
   const monthsAnalyzed=closedMonths.length;
-  const salaryInfo=analyzeSalary(current.all,data.today);
+  const salaryInfo=analyzeSalary(current.all,data.today,data.s?.["income:rules"]||null);
   const salaryBase=salaryInfo.pattern?.wage??null;
   const eligible=[];
   for(const x of current.all){
@@ -1013,6 +1095,7 @@ function buildAssistantContext(data,state={entities:[],links:[]},options={}){
   const budget=options.budget||budgetProfile(data,current,state,splitCfg);
   const insights=options.insights||buildInsights(data,current,proj,budget,budget.houseSplit);
   const safeRoom=engine.room?engine.room(data,current):{debit:null,credit:null};
+  const incProf=options.incomeProfile||analyzeIncomeProfile(data,current);
   // Strict allowlist: NO raw rows, NO pluggy IDs, NO contact hashes, NO raw descriptions, NO account IDs.
   return {
     schemaVersion:1,
@@ -1026,6 +1109,14 @@ function buildAssistantContext(data,state={entities:[],links:[]},options={}){
       wage:proj.salary?.wage??null,
       day:proj.salary?.day??null,
       reason:proj.salaryReason
+    },
+    incomeProfile:{
+      mode:incProf.mode,
+      hasFixed:!!incProf.fixed,
+      variableAvgMonthly:incProf.variableAvgMonthly,
+      variableMinMonthly:incProf.variableMinMonthly,
+      variableMaxMonthly:incProf.variableMaxMonthly,
+      variableActiveMonths:incProf.variableActiveMonths
     },
     balance:{
       checking:current.cash.balance??null,
@@ -1102,7 +1193,7 @@ function evaluateQuickQuestion(spec,context){
 
 const api={
   occurrences,project,splitAmount,incomeWeight,salaryBasis,splitSuggestion,
-  analyzeSalary,budgetProfile,buildHouseholdItems,householdSplitPreview,
+  analyzeSalary,analyzeIncomeProfile,budgetProfile,buildHouseholdItems,householdSplitPreview,
   simulateWhatIf,buildInsights,buildAssistantContext,evaluateQuickQuestion
 };
 if(typeof module!=="undefined")module.exports=api;else root.AmoraPlanning=api;

@@ -35,5 +35,10 @@ Reduzir a fricção do planejamento financeiro aproveitando integralmente os dad
    - `buildAssistantContext` aplica uma allowlist estrita de agregados numéricos e categorias traduzíveis: nunca inclui linhas brutas (`rows`), IDs `pluggy:*`, contatos, descrições brutas ou sufixos de conta.
    - Para integrar uma futura aba conversacional, basta consumir o JSON de `buildAssistantContext` (com consentimento explícito do usuário) e delegar validações numéricas ao motor determinístico `evaluateQuickQuestion`.
 
-6. **Compatibilidade de deploy (`app.py`)**
+6. **Classificação de entradas e experiência simplificada (`analyzeIncomeProfile`, `income:rules`)**
+   - Separa automaticamente salário fixo (`FOLHA_PAGAMENTO` ou Pix recorrente estável), entradas frequentes/variáveis (exibidas como média e faixa mín–máx, nunca assumidas como renda garantida) e ajudas/extras/bicos pontuais.
+   - Permite ajuste em 1 toque salvo em `settings["income:rules"]` (validação estrita em `app.py:validate_income_rules`): alternar para modo de renda variável (sem salário fixo) ou marcar origens específicas como ajuda/extra.
+   - Organiza a tela de Planejamento com carrossel de resumo por slide (`#planning-summary-deck`), ajuda contextual (`?`) em todos os blocos principais e detalhamento em modais sob demanda (entradas, composição de gastos, alívio/dicas, composição mensal, escolha de contas e comparação de rateio).
+
+7. **Compatibilidade de deploy (`app.py`)**
    - `WEB` resolve automaticamente `ROOT.parent / "frontend"` no repositório e `ROOT` no layout plano de produção (`/opt/amora`), eliminando patch manual no servidor.

@@ -316,4 +316,52 @@ assert.ok(!ctxStr.includes("cpf-hash-secret"));
 assert.ok(!ctxStr.includes("DESCRICAO PRIVADA"));
 const qAns = evaluateQuickQuestion({kind:"can_i_spend",amount:50000,method:"debit"},ctx);
 assert.equal(qAns.verdict,"ok");
+
+// AMORA-014 UX/Income: analyzeIncomeProfile + income:rules (variable mode & help source tagging)
+const {analyzeIncomeProfile} = require("../../src/frontend/planning.js");
+const mixedIncomeData = {
+  today:"2026-12-05",
+  rows:[
+    // Recurring Pix sender (could be mistaken for salary if not tagged as help)
+    {id:"px1",a:80000,kind:"Pix",date:"2026-09-10",status:"confirmado",account:"Conta",name:"Familia A",contact:"c-fam"},
+    {id:"px2",a:80000,kind:"Pix",date:"2026-10-10",status:"confirmado",account:"Conta",name:"Familia A",contact:"c-fam"},
+    {id:"px3",a:80000,kind:"Pix",date:"2026-11-10",status:"confirmado",account:"Conta",name:"Familia A",contact:"c-fam"},
+    // Variable gig inflows across 2 months
+    {id:"gig1",a:45000,kind:"Pix",date:"2026-10-18",status:"confirmado",account:"Conta",name:"Cliente Freela",contact:"c-gig"},
+    {id:"gig2",a:120000,kind:"Pix",date:"2026-11-22",status:"confirmado",account:"Conta",name:"Cliente Freela",contact:"c-gig"},
+    // One-off help
+    {id:"one1",a:15000,kind:"Pix",date:"2026-11-25",status:"confirmado",account:"Conta",name:"Bico Pontual",contact:"c-one"}
+  ],
+  s:{bankSnapshot:{asof:"2026-12-05",accounts:[{name:"Conta",balance:100000}]}}
+};
+// Without user rules, recurring Pix is detected as non-explicit fixed salary with sourceKey
+const incAuto = analyzeIncomeProfile(mixedIncomeData);
+assert.ok(incAuto.fixed && !incAuto.fixed.explicit && incAuto.fixed.sourceKey === "src:c-fam");
+assert.equal(incAuto.frequentSources.length, 1);
+assert.equal(incAuto.frequentSources[0].sourceKey, "src:c-gig");
+assert.equal(incAuto.occasionalSources.length, 1);
+
+// Tagging the recurring Pix as "help" removes it from fixed salary AND from variable average
+const incHelpTagged = analyzeIncomeProfile({
+  ...mixedIncomeData,
+  s:{...mixedIncomeData.s,"income:rules":{mode:"auto",sources:{"src:c-fam":"help"}}}
+});
+assert.equal(incHelpTagged.fixed, null);
+assert.ok(incHelpTagged.occasionalSources.some(s=>s.sourceKey==="src:c-fam" && s.userTag==="help"));
+assert.equal(incHelpTagged.variableActiveMonths, 2);
+assert.equal(incHelpTagged.variableMinMonthly, 45000);
+assert.equal(incHelpTagged.variableMaxMonthly, 135000);
+
+// Explicit variable mode disables automatic salary projection even when FOLHA_PAGAMENTO exists
+const varModeData = {
+  ...profileData,
+  s:{...profileData.s,"income:rules":{mode:"variable",sources:{}}}
+};
+const incVarMode = analyzeIncomeProfile(varModeData);
+assert.equal(incVarMode.fixed, null);
+assert.equal(incVarMode.fixedReason, "user_variable_mode");
+const projVarMode = project(varModeData,{entities:[],links:[]},{horizon:2});
+assert.equal(projVarMode.salary, null);
+assert.equal(projVarMode.salaryReason, "user_variable_mode");
+assert.ok(ctx.incomeProfile && typeof ctx.incomeProfile.hasFixed === "boolean");
 console.log("AMORA-014 automatic planning, split, simulator and AI seam OK");

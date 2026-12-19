@@ -222,3 +222,30 @@ class Planning(unittest.TestCase):
                 self.assertIsNone(app.action(dict(op="state"))["s"].get("split:house"))
             finally:
                 app.db.close()
+
+    def test_income_rules_validation_and_persistence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app.init(tmp)
+            try:
+                valid=dict(mode="variable",sources={"src:family-help":"help","src:client-a":"recurring"})
+                app.action(dict(op="set",values={"income:rules":valid}))
+                state=app.action(dict(op="state"))
+                self.assertEqual(state["s"]["income:rules"]["mode"],"variable")
+                self.assertEqual(state["s"]["income:rules"]["sources"]["src:family-help"],"help")
+                for bad in (
+                    "variable",
+                    dict(mode="bad_mode"),
+                    dict(mode="auto",extra=1),
+                    dict(mode="auto",sources=[]),
+                    dict(mode="auto",sources={"no-prefix":"help"}),
+                    dict(mode="auto",sources={"src:x":"unknown_tag"}),
+                    dict(mode="auto",sources={f"src:k{i}":"help" for i in range(51)}),
+                ):
+                    with self.assertRaises(ValueError):
+                        app.action(dict(op="set",values={"income:rules":bad}))
+                with self.assertRaises(ValueError):
+                    app.action(dict(op="set",values={"income:other":None}))
+                app.action(dict(op="set",values={"income:rules":None}))
+                self.assertIsNone(app.action(dict(op="state"))["s"].get("income:rules"))
+            finally:
+                app.db.close()

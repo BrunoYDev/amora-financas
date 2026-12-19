@@ -641,8 +641,19 @@ try {
   assert.match(report,/Cenário teste/);
   assert.match(report,/Divisão de despesas/);
   assert.doesNotMatch(report,/pluggy:b1:sal/);
-  // AMORA-014: Interactive simulator and household split UI on 360px + dark mode
+  // AMORA-014: Summary slide deck, income modal, interactive simulator, and modal-based household split on 360px + dark mode
   await cdp.eval('document.querySelector(".advanced-nav button").click()');
+  await cdp.waitFor('document.querySelectorAll("#planning-summary-deck .pay-slide").length===3');
+  assert.ok(await cdp.eval('document.querySelectorAll("#planning-summary-deck .help-pill").length===3'));
+  await cdp.eval('document.querySelectorAll("#planning-summary-deck .pay-dots button")[1].click()');
+  await cdp.waitFor('document.querySelectorAll("#planning-summary-deck .pay-dots button")[1].getAttribute("aria-pressed")==="true"');
+  await cdp.eval('document.querySelectorAll("#planning-summary-deck .pay-dots button")[0].click()');
+  await cdp.waitFor('document.querySelectorAll("#planning-summary-deck .pay-dots button")[0].getAttribute("aria-pressed")==="true"');
+  await cdp.eval('[...document.querySelectorAll("#planning-summary-deck button")].find(b=>b.textContent==="Ver entradas e ajustar").click()');
+  await cdp.waitFor('dlg.open && dlg.textContent.includes("Suas entradas")');
+  assert.ok(await cdp.eval('dlg.scrollWidth<=dlg.clientWidth'));
+  await cdp.eval('[...dlg.querySelectorAll("button")].find(b=>b.textContent.includes("renda é variável")).click()');
+  await cdp.waitFor('!dlg.open && D.s["income:rules"]?.mode==="variable"');
   await cdp.waitFor('document.querySelector("#advanced-sim-out")?.textContent.length>0');
   await cdp.eval('document.querySelector(\'[data-sim-mode="frequent_expense"]\').click()');
   await cdp.waitFor('document.querySelector("#advanced-sim-out")?.textContent.includes("Custo 2 meses")');
@@ -650,6 +661,14 @@ try {
   await cdp.waitFor('document.querySelector("#advanced-sim-out")?.textContent.includes("Reserva sugerida")');
   await cdp.eval('document.querySelectorAll(".advanced-nav button")[2].click()');
   await cdp.waitFor('document.querySelector("#house-split")!==null');
+  await cdp.eval('document.querySelector("#house-pick-items").click()');
+  await cdp.waitFor('dlg.open && dlg.textContent.includes("Contas da casa")');
+  assert.ok(await cdp.eval('dlg.scrollWidth<=dlg.clientWidth'));
+  await cdp.eval('dlg.close()');
+  await cdp.eval('document.querySelector("#house-compare-btn").click()');
+  await cdp.waitFor('dlg.open && dlg.textContent.includes("Comparação do rateio")');
+  assert.ok(await cdp.eval('dlg.scrollWidth<=dlg.clientWidth'));
+  await cdp.eval('dlg.close()');
   await cdp.eval('document.querySelector(\'[data-house-mode="custom"]\').click();const sl=document.querySelector("#house-bps-slider");sl.value="40";sl.dispatchEvent(new Event("input"));');
   await cdp.waitFor('document.querySelector("#house-pct-label")?.textContent==="40,0%"');
   await cdp.eval('document.querySelector("#house-save-btn").click()');
@@ -675,7 +694,7 @@ try {
   assert.match(pdfText,/Cenário teste/);
   assert.doesNotMatch(pdfText,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-58/);
+  assert.match(swText, /amora-shell-59/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();
