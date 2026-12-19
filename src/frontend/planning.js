@@ -80,9 +80,9 @@ function project(data,state={entities:[],links:[]},options={}){
   let balance=current.cash.balance??null;
   if(!asof||asof.slice(0,10)!==data.today){warnings.push("snapshot_not_current");balance=null;}
   if(balance===null)warnings.push("balance_unknown");
-  const add=(id,date,amount,direction,provenance,sourceRefs,certainty,status="open")=>{
+  const add=(id,date,amount,direction,provenance,sourceRefs,certainty,status="open",label="")=>{
     if(date>=end)return;
-    events.push({id,nominalDate:date,date:date<data.today?data.today:date,amount:amount===null?null:checked(amount),direction,provenance,sourceRefs,certainty,status});
+    events.push({id,nominalDate:date,date:date<data.today?data.today:date,amount:amount===null?null:checked(amount),direction,provenance,sourceRefs,certainty,status,label});
   };
   const range=(p,dir)=>p.amountRange?.[mode==="central"?"typical":mode==="conservative"?(dir==="in"?"min":"max"):(dir==="in"?"max":"min")]??null;
   const charges=cardPayments(data,current);
@@ -171,7 +171,7 @@ function project(data,state={entities:[],links:[]},options={}){
         const remainingRefund=Math.max(0,refund-(settled.get(o.id+":refund")||0));
         if(remainingRefund){
           if(q.refundDelayDays===undefined)warnings.push("refund_date_unknown:"+o.id);
-          else if(mode!=="conservative")add(o.id+":refund",plusDays(o.date,q.refundDelayDays),remainingRefund,"in","user",[e.id,share.id],"uncertain");
+          else if(mode!=="conservative")add(o.id+":refund",plusDays(o.date,q.refundDelayDays),remainingRefund,"in","user",[e.id,share.id],"uncertain","Reembolso · "+p.label);
         }
       }
       let paid=settled.get(o.id)||0;
@@ -206,7 +206,7 @@ function project(data,state={entities:[],links:[]},options={}){
       if(amount!==null)amount=Math.max(0,amount-paid);
       if(amount===0)continue;
       if(o.date<data.today){warnings.push("past_occurrence_unreconciled:"+o.id);balance=null;if(historicalGroup)amount=null;}
-      add(o.id,cashDate,amount,dir,"user",[e.id],p.certainty||"expected",paid?"partial":"open");
+      add(o.id,cashDate,amount,dir,"user",[e.id],p.certainty||"expected",paid?"partial":"open",p.label);
     }
     if(!historicalGroup&&(p.expectedDate||p.dueDate)<month+"-01" && (settled.get(e.id+":"+(p.expectedDate||p.dueDate))||0)<range(p,dir)){
       warnings.push("past_occurrence_unreconciled:"+e.id);balance=null;
@@ -215,7 +215,7 @@ function project(data,state={entities:[],links:[]},options={}){
   for(const [i,c] of charges.entries()){
     const date=c.date.length===7?c.date+"-01":c.date;
     if(c.date.length===7)assumptions.push("card_due_day_unknown:"+c.account);
-    add("card:"+i,date,c.cost,"out",c.estimated?"estimate":"bank",[c.account],c.estimated?"expected":"known");
+    add("card:"+i,date,c.cost,"out",c.estimated?"estimate":"bank",[c.account],c.estimated?"expected":"known",c.name+" · "+c.account);
   }
   const wages=[1,2,3].map(i=>current.all.filter(x=>x.kind==="Salário"&&x.status==="confirmado"&&x.date.startsWith(shift(month,-i))).reduce((n,x)=>checked(n+x.income),0));
   const wage=Math.min(...wages), steady=wage>0&&Math.max(...wages)<=wage*1.25;
@@ -223,14 +223,14 @@ function project(data,state={entities:[],links:[]},options={}){
     const key=shift(month,i), view=i?model(data,key,current.all):current;
     for(const x of view.open){
       if(replaced.has("plan:"+x.key.slice(4,-8)+":"+key))continue;
-      add(x.key,x.due,x.cost,"out","user",[x.key],"expected");
+      add(x.key,x.due,x.cost,"out","user",[x.key],"expected",x.name);
     }
     for(const x of view.pending.filter(x=>!x.card&&x.a<0&&!x.ownTransfer))
-      add("pending:"+x.id,x.date,-x.a,"out","bank",[x.id],"expected");
-    if(view.left)add("goal:"+key,civil(key,31),view.left,"out","user",[],"expected");
+      add("pending:"+x.id,x.date,-x.a,"out","bank",[x.id],"expected",x.person||x.name);
+    if(view.left)add("goal:"+key,civil(key,31),view.left,"out","user",[],"expected","Reserva para metas");
     const explicit=entities.some(e=>e.kind==="income"&&e.payload.category==="salary"&&occurrences(e,key+"-01",shift(key,1)+"-01").length);
     if(i&&steady&&!explicit){
-      add("salary:"+key,civil(key,31),wage,"in","estimate",[],"expected");
+      add("salary:"+key,civil(key,31),wage,"in","estimate",[],"expected","Salário estimado (último dia do mês)");
       assumptions.push("salary_at_month_end:"+key);
     }
   }

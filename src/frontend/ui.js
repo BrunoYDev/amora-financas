@@ -2145,7 +2145,7 @@ async function loadAdvanced(){
     content.innerHTML='<nav class="advanced-nav" aria-label="Seções do planejamento">'+[["overview","Resumo"],["entries","Previsões"],["details","Organizar"]].map(([id,label])=>btn(label,()=>{advancedSection=id;showAdvancedSection();},advancedSection===id?"primary":"")).join("")+'</nav><section data-advanced-section="overview"><div class="goal-actions">'+
       [["conservative","Cauteloso"],["central","Provável"],["favorable","Favorável"]].map(([id,label])=>btn(label,()=>{advancedMode=id;loadAdvanced();},advancedMode===id?"primary":"")).join("")+'</div>'+
       '<label>Meses de projeção<select id="advanced-horizon">'+[1,3,4,6,12].map(n=>'<option value="'+n+'" '+(n===advancedHorizon?"selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
-      helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
+      helpHead("Projeção",[["Saldo previsto","Saldo ao final do mês após receitas e pagamentos estimados."],["Menor saldo","Menor valor durante o mês."],["Possível falta","Valor necessário para evitar saldo negativo durante o mês, considerando saldo acumulado, receitas e pagamentos por data. Salário automático estimado no último dia; pagamentos no mesmo dia entram primeiro. Não é necessariamente o déficit final."],["A conferir","Faltam dados para calcular com segurança."],["Cauteloso","Considera receitas menores e despesas maiores."],["Provável","Usa os valores previstos."],["Favorável","Considera receitas maiores e despesas menores. Nenhuma simulação altera o extrato."]])+
       (result.warnings.length?'<p>Dados a conferir</p>':"")+
       advancedActions(result)+btn("Exportar relatório / PDF",()=>advancedReport(state,result)) + advancedProjectionDeck(result.periods)+
       '</section><section data-advanced-section="entries"><h3>Receitas e compromissos</h3>'+entities.map(e=>'<article class="plan-piece"><strong>'+E(e.payload.label)+'</strong>'+row(e.kind==="income"?"Receita":"Compromisso",money(e.payload.amountRange?.typical))+(e.payload.purchaseRef?"":btn("Editar",()=>advancedForm(e.kind,e)))+btn("Arquivar",()=>modal("Arquivar previsão?",'<p>'+E(e.payload.label)+'</p>',()=>advancedSave("planningArchive",{id:e.id,expectedRevision:e.revision}),"Arquivar"))+'</article>').join("")+
@@ -2304,10 +2304,23 @@ function advancedActionText(a){
     default:return "Revise os dados do planejamento.";
   }
 }
+function advancedActionDetails(a,result){
+  if(a.kind==="installment_ending")return '<article class="plan-piece">'+row("Compra",E(a.purchaseName||"Compra parcelada"))+row("Cartão / conta",E(accountPT(a.account||"")))+row("Parcela",E(a.part+"/"+a.totalParts))+row("Mês",E(advancedMonthLabel(a.month)))+row("Valor",money(a.amount))+row("Origem",a.estimated?"Estimada":"Identificada")+'</article><p>Esse valor pode deixar de comprometer os próximos meses. Não é dinheiro já disponível.</p>';
+  if(a.kind!=="cash_shortfall")return '<p>'+E(advancedActionText(a))+'</p>';
+  const p=result.periods.find(x=>x.key===a.month);
+  if(!p)return '<p>'+E(advancedActionText(a))+'</p>';
+  let balance=p.openingCash,lowest=balance,lowDate=null;
+  const lines=p.events.map(e=>{
+    balance+=e.direction==="in"?e.amount:-e.amount;
+    if(balance<lowest){lowest=balance;lowDate=e.date;}
+    return '<article class="plan-piece">'+row(E(e.label||"Previsão"),(e.direction==="in"?"+":"−")+money(e.amount))+row("Data",E(isoDateBR(e.date)))+row("Saldo após",money(balance))+'<small>'+E(e.provenance==="estimate"?"Estimativa":e.provenance==="bank"?"Dados bancários":"Planejamento")+'</small></article>';
+  });
+  return '<article class="plan-piece">'+row("Saldo inicial do mês",money(p.openingCash))+row("Receitas previstas",money(p.expectedInflows))+row("Pagamentos previstos",money(p.obligations))+row("Saldo final previsto",money(p.closingCash))+row("Menor saldo",money(p.minimumCash))+row("Possível falta",money(a.amount))+row("Quando",lowDate?E(isoDateBR(lowDate)):"Já no início do mês")+'</article><p>O saldo inicial inclui os meses anteriores. A falta cobre o menor saldo negativo, não necessariamente o saldo final. Salário automático previsto no último dia; pagamentos no mesmo dia são considerados primeiro.</p><details class="advanced-range"><summary>Ver cálculo por movimentação ('+lines.length+')</summary>'+lines.join("")+'</details>';
+}
 function advancedActions(result){
   return '<h3>O que merece atenção</h3>'+(result.actions.length?result.actions.map(a=>{
     const label=({cash_shortfall:"Possível falta · "+advancedMonthLabel(a.month),unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado",budget_exceeded:"Limite · "+(a.category?catPT(a.category):""),installment_ending:"Última parcela · "+advancedMonthLabel(a.month)})[a.kind]||"Revisar previsão";
-    return btn(label,()=>modal(label,'<p>'+E(advancedActionText(a))+'</p>'),"advanced-alert").replace('</button>','<b>'+E(a.amount==null?"":money(a.amount))+'</b><span aria-hidden="true">›</span></button>');
+    return btn(label,()=>modal(label,advancedActionDetails(a,result)),"advanced-alert").replace('</button>','<b>'+E(a.amount==null?"":money(a.amount))+'</b><span aria-hidden="true">›</span></button>');
   }).join(""):'<p>Sem alertas</p>');
 }
 function advancedReport(state,result){
