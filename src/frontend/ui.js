@@ -2290,14 +2290,15 @@ function scenarioForm(entities){
     async f=>{try{const value={min:pos(f.min),typical:pos(f.typical),max:pos(f.max)};if(Object.values(value).some(n=>n===null)||value.min>value.typical||value.typical>value.max)throw Error("Confira os valores.");const target=entities.find(x=>x.id===f.target);await advancedSave("planningSave",{id:crypto.randomUUID(),kind:"scenario",expectedRevision:0,payload:{label:f.label.trim(),baseRevisionRefs:{[target.id]:target.revision},horizonMonths:advancedHorizon,overrides:[{targetRef:target.id,field:"amountRange",value}],assumptions:[]}});}catch(err){alert(err.message);}});
 }
 
+function advancedMonthLabel(month){return /^\d{4}-\d{2}$/.test(month||"")?month.slice(5)+"/"+month.slice(0,4):month||"";}
 function advancedActionText(a){
   const amount=a.amount===null?"":money(a.amount);
   switch(a.kind){
-    case "cash_shortfall":return "Em "+a.month+", pode faltar "+amount+" em algum momento. Confira vencimentos e receitas antes de assumir novos gastos.";
+    case "cash_shortfall":return "Em "+advancedMonthLabel(a.month)+", pode faltar "+amount+" em algum momento. Confira vencimentos e receitas antes de assumir novos gastos.";
     case "unknown_cash":return "Não há dados suficientes para calcular todo o saldo. Confira o saldo bancário e as previsões pendentes.";
     case "allocation_shortfall":return "Faltam "+amount+" para completar uma destinação. Revise a receita prevista ou o valor reservado.";
     case "budget_exceeded":return "Os gastos confirmados e previstos de "+catPT(a.category)+" superam o limite em "+amount+". Confira o orçamento antes de novos gastos.";
-    case "installment_ending":return "Última parcela "+(a.estimated?"estimada":"identificada")+" em "+a.month+". O valor de "+amount+" pode deixar de comprometer os meses seguintes; não representa dinheiro já disponível.";
+    case "installment_ending":return (a.purchaseName||"Compra parcelada")+" · "+accountPT(a.account||"")+" · Parcela "+a.part+"/"+a.totalParts+". Última parcela "+(a.estimated?"estimada":"identificada")+" em "+advancedMonthLabel(a.month)+". O valor de "+amount+" pode deixar de comprometer os meses seguintes; não representa dinheiro já disponível.";
     case "late_refund":return "Reembolso previsto de "+amount+" ainda não conciliado. Confira se foi recebido.";
     case "review_match":return "Confira uma possível correspondência de "+amount+" na seção Conciliação.";
     default:return "Revise os dados do planejamento.";
@@ -2305,7 +2306,7 @@ function advancedActionText(a){
 }
 function advancedActions(result){
   return '<h3>O que merece atenção</h3>'+(result.actions.length?result.actions.map(a=>{
-    const label=({cash_shortfall:"Possível falta · "+a.month,unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado",budget_exceeded:"Limite · "+(a.category?catPT(a.category):""),installment_ending:"Última parcela · "+a.month})[a.kind]||"Revisar previsão";
+    const label=({cash_shortfall:"Possível falta · "+advancedMonthLabel(a.month),unknown_cash:"Saldo a conferir",allocation_shortfall:"Destinação incompleta",review_match:"Conciliação pendente",late_refund:"Reembolso atrasado",budget_exceeded:"Limite · "+(a.category?catPT(a.category):""),installment_ending:"Última parcela · "+advancedMonthLabel(a.month)})[a.kind]||"Revisar previsão";
     return btn(label,()=>modal(label,'<p>'+E(advancedActionText(a))+'</p>'),"advanced-alert").replace('</button>','<b>'+E(a.amount==null?"":money(a.amount))+'</b><span aria-hidden="true">›</span></button>');
   }).join(""):'<p>Sem alertas</p>');
 }

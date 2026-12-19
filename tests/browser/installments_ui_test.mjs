@@ -645,7 +645,7 @@ try {
   assert.match(pdfText,/Cenário teste/);
   assert.doesNotMatch(pdfText,/pluggy:b1:sal/);
   const swText = await (await fetch(`http://127.0.0.1:${APP_PORT}/sw.js`)).text();
-  assert.match(swText, /amora-shell-52/);
+  assert.match(swText, /amora-shell-53/);
 
   assert.deepEqual(cdp.exceptions, [], "Zero erros JS em runtime");
   ws.close();

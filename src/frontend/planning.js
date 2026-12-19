@@ -294,7 +294,7 @@ function project(data,state={entities:[],links:[]},options={}){
     if(group.cancelReview)continue;
     const last=group.items.find(x=>x.number===x.total);
     if(!last||last.beforeImported||!Number.isSafeInteger(last.cost)||last.cost<=0||last.month<month||last.month>=shift(month,horizon))continue;
-    actions.push({kind:"installment_ending",month:last.month,amount:last.cost,sourceRefs:[group.id],estimated:!!last.estimated});
+    actions.push({kind:"installment_ending",month:last.month,amount:last.cost,sourceRefs:[group.id],estimated:!!last.estimated,purchaseName:group.person,account:group.account,part:last.number,totalParts:last.total});
   }
   for(const split of splits){
     const ref=split.occurrenceId.slice(0,-11), share=shared.get(ref);

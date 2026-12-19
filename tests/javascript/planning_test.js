@@ -93,6 +93,9 @@ const ending=project(installmentData,{entities:[],links:[]},{horizon:2}).actions
 assert.equal(ending.month,"2026-12");
 assert.equal(ending.amount,10000);
 assert.equal(ending.estimated,true);
+assert.equal(ending.purchaseName,"Loja teste");
+assert.equal(ending.part,3);
+assert.equal(ending.totalParts,3);
 assert.equal(project({...data,rows:[received]},{entities:[expense,income],links:[{...linked,occurrenceId:"income:2026-12-11"}]},{horizon:1}).periods[0].closingCash,null);
 const cardShare={...share,payload:{...share.payload,commitmentRef:cardExpense.id}};
 assert.equal(project(cardData,{entities:[cardExpense,cardShare],links:[]},{horizon:1}).periods[0].obligations,10000);

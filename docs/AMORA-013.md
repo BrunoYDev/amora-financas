@@ -147,3 +147,5 @@ Explicação dos três modos de projeção, busca ampliada e vínculos; identifi
 
 ### Ajuste pós-publicação
 Alertas inteiros acionam modal de detalhes; projeções em carrossel horizontal com cartões no estilo de parcelas, indicadores e teclado. Teste Chromium navega até o mês 12. Cache 52.
+
+Alertas exibem mês MM/AAAA; última parcela identifica compra, cartão/conta e número da parcela com origem no agrupamento existente. Cache 53; testes de motor e navegador aprovados.
